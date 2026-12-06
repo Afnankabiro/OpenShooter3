@@ -1,21 +1,37 @@
-# OpenShooter3 — Unofficial Companion for Shooter III (WGP13S)
+# OpenShooter3 — Open-Source Android USB Controller Companion
 
-> **Disclaimer:** This is an **unofficial, independent open-source project**. It is **not** affiliated with, endorsed by, or supported by Fantech, GameSir, or JieLi. All product names and trademarks belong to their respective owners.
+> **Disclaimer:** This is an **unofficial, independent open-source project**. It is **not** affiliated with, endorsed by, or supported by Fantech, GameSir, JieLi, or any other controller manufacturer. All product names and trademarks belong to their respective owners.
 >
 > **Firmware Flashing Warning:** Flashing firmware over USB carries inherent risk. Do not disconnect the controller during an update. This software is provided **"AS IS"** without warranty of any kind.
 
-An original, clean-room Android application (Kotlin + Jetpack Compose) built against the documented USB HID and JieLi DFU specifications for the **Shooter III (WGP13S)** gamepad (`VID 0x0284`, `PID 0x028C`).
+An original, clean-room Android application (Kotlin + Jetpack Compose) for configuring gamepads directly over **USB-OTG** without root. OpenShooter3 uses a modular `ControllerDriver` architecture with capability-driven screens and a built-in read-only USB/HID diagnostic dumper so new controllers and brands can be added one driver at a time.
+
+## Currently Supported Controllers
+- **Fantech Shooter III (WGP13S)** — Full on-board configuration (XInput / `UsagePage 0xFFF0` mode)
+
+> **Only the Fantech Shooter III (WGP13S) is supported right now.** Other controllers connect safely in read-only diagnostic mode so you can inspect and export their USB/HID descriptors without sending vendor write commands.
+
+## Request Support for Your Controller
+Want another controller or brand added? Reach out or open a GitHub issue with:
+1. Your **controller brand and exact model name**
+2. Your **USB & HID Diagnostic Dump** from the app:
+   - Plug the controller into your Android device via USB-OTG
+   - Open **Home → USB & Input Diagnostics → Dump USB Info → Copy Log**
+   - *(If your controller has multiple wired/dongle modes such as XInput, Switch, or DirectInput, please copy a dump in each mode)*
+3. *(Optional)* A link to the manufacturer's official Windows configuration/setup software for that model
 
 ## Features
-- **USB-OTG HID Communication:** Native `UsbManager` bridge (no root required)
-- **Profile Management:** Read, edit, switch, and persist the 1117-byte on-board controller profiles (`Profile 1–4`)
-- **Button & Back-Paddle Remapping:** Remap face buttons, shoulders, triggers, D-pad, and `L4`/`R4` paddles
-- **Stick & Trigger Configuration:** Deadzones, response curves, axis inversion, stick swap
-- **Live Controller Tester & Vibration:** Real-time input monitor (both USB HID `0xFF00` and Android `InputDevice`) plus dual-motor rumble test
-- **In-App Firmware Flashing:** User-supplied `.ufw` firmware flashing over HID DFU (`"JSUD"` transport) and UDisk SCSI BOT recovery mode
+- **USB-OTG HID Communication:** Native Android `UsbManager` transport (no root required)
+- **Modular Driver Registry:** Matches controllers by VID/PID and HID Report Descriptor `UsagePage` (`ControllerRegistry`) with per-driver capability flags
+- **Profile Management & Factory Reset:** Read, edit, switch, persist, and factory-reset the 1117-byte on-board profiles (`Profile 1–4`) on Shooter III
+- **Button & Paddle Mapping:** Remap face buttons, shoulders, triggers, D-pad, and `L4`/`R4` slots
+- **Sticks, Triggers & Motion/Gyro:** Deadzones, quick triggers, axis inversion, response curves, and gyro activation settings
+- **Live Controller Tester & Vibration:** Real-time input visualizer (USB HID + Android `InputDevice`) and dual-motor rumble test
+- **In-App Firmware Flashing (Shooter III):** User-supplied `.ufw` flashing over HID DFU (`"JSUD"`) and UDisk SCSI BOT recovery mode
+- **Safe Read-Only USB & HID Descriptor Dumper:** Inspects all attached USB devices, endpoints, `UsagePage`s, `ReportID`s, and passive `IN` reports without sending vendor writes
 
 ## Building via GitHub Actions
-Push to `main` or trigger the **Android CI** workflow manually to build the debug APK on `ubuntu-latest` without needing Android Studio or local RAM/SDK resources.
+Push to `main` or trigger the **Android CI** workflow manually to run unit tests (`gradle testDebugUnitTest`) and build the debug APK (`gradle assembleDebug`) on `ubuntu-latest`.
 
 ## License
 MIT License — see [LICENSE](LICENSE).

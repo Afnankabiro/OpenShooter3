@@ -163,7 +163,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                         title = {
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("SHOOTER III", fontWeight = FontWeight.ExtraBold, color = FantechColors.TextPrimary)
+                                    Text("OPENSHOOTER3", fontWeight = FontWeight.ExtraBold, color = FantechColors.TextPrimary)
                                     ConnectionDot(usbState.connectionState)
                                 }
                                 Text(
@@ -244,7 +244,7 @@ private fun SidebarNavigation(
             )
             Column {
                 Text("OPENSHOOTER3", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                Text("WGP13S Companion", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD0D3DC))
+                Text("USB Controller Companion", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD0D3DC))
             }
         }
 
@@ -571,7 +571,7 @@ private fun DashboardScreen(
                     }
                 }
                 Text(
-                    "For adding new controllers: tap 'Dump USB Info' (safe, read-only) and 'Copy Log' in each wired/dongle mode.",
+                    "Only Fantech Shooter III (WGP13S) is supported right now. Want your controller added? Tap 'Dump USB Info' -> 'Copy Log' in each wired/dongle mode and send it with your controller model.",
                     style = MaterialTheme.typography.labelSmall,
                     color = FantechColors.TextMuted
                 )
@@ -633,7 +633,7 @@ private fun DashboardScreen(
         }
 
         Text(
-            "Unofficial independent open-source companion app for Shooter III (WGP13S). Not affiliated with Fantech.",
+            "Unofficial open-source USB controller companion. Currently only Fantech Shooter III (WGP13S) is supported — share your controller model and 'Dump USB Info' log to request support for other controllers. Not affiliated with Fantech or any manufacturer.",
             style = MaterialTheme.typography.bodySmall,
             color = FantechColors.TextMuted,
             modifier = Modifier.padding(vertical = 4.dp)
