@@ -168,7 +168,7 @@ class UsbControllerManager(private val context: Context) {
             )
         }
 
-        val inputSummaries = InputDevice.getDeviceIds().mapNotNull { id ->
+        val inputSummaries = InputDevice.getDeviceIds().toList().mapNotNull { id ->
             val d = InputDevice.getDevice(id) ?: return@mapNotNull null
             val isGamepad = (d.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
                 (d.sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
