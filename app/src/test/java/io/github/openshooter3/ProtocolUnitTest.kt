@@ -234,4 +234,43 @@ class ProtocolUnitTest {
         non01[0] = 0x00
         assertEquals(null, GamepadInputState.parseHidReport(non01))
     }
+
+    @Test
+    fun factoryDefaultResetsAllSettingsAndPreservesRgbFooter() {
+        val prevRaw = ByteArray(HidConstants.PROFILE_LENGTH)
+        prevRaw[36] = 0x55
+        prevRaw[58 + 1] = 0x05 // turbo + map enabled on Up
+        prevRaw[122 + 10] = 0x77 // macro byte in FL1
+        prevRaw[500] = 0x2A // footer/RGB byte at offset >= 426
+
+        val factory = ProfileCodec.factoryDefault(profileIndex = 2, preserveRgbFrom = prevRaw)
+        assertEquals("Profile 2", factory.profileName)
+        assertEquals(70, factory.motor.leftVibration)
+        assertEquals(70, factory.motor.rightVibration)
+        assertEquals(5, factory.leftStick.centerDeadzone)
+        assertEquals(100, factory.leftStick.edgeDeadzone)
+        assertEquals(5, factory.triggers.leftCenterDeadzone)
+        assertEquals(95, factory.triggers.leftEdgeDeadzone)
+        assertEquals(0, factory.motion.activateBehavior)
+        assertEquals(GamepadButton.NC, factory.motion.activateButton)
+        assertEquals(255, factory.motion.originalData2)
+        assertEquals(127, factory.motion.targetData2)
+        assertEquals(ControllerProfile.defaultMappings(), factory.keyMappings)
+
+        val bytes = factory.rawBytes
+        assertEquals(HidConstants.PROFILE_LENGTH, bytes.size)
+        assertEquals(1, bytes[32].toInt() and 0xFF) // RaiseWakeUp=false -> 1
+        assertEquals(0, bytes[36].toInt()) // Audio zeroed
+        assertEquals(0, bytes[58 + 1].toInt() and 0x01) // Turbo cleared
+        assertEquals(0, bytes[122 + 10].toInt()) // FL1 macro payload cleared
+        assertEquals(0x2A, bytes[500].toInt() and 0xFF) // Footer/RGB preserved
+
+        val decoded = ProfileCodec.decode(bytes)
+        assertEquals(factory.profileName, decoded.profileName)
+        assertEquals(factory.motor, decoded.motor)
+        assertEquals(factory.leftStick, decoded.leftStick)
+        assertEquals(factory.triggers, decoded.triggers)
+        assertEquals(factory.motion, decoded.motion)
+        assertEquals(factory.keyMappings, decoded.keyMappings)
+    }
 }

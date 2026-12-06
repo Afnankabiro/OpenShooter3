@@ -163,6 +163,7 @@ object ProfileCodec {
 
     // Offsets verified against main.js ($e.Values / ot) and live WGP13S v2.13 dump
     private const val OFF_NAME = 0
+    private const val OFF_DPLSRS = 32
     private const val OFF_MOTOR = 34
     private const val OFF_SENSOR = 41
     private const val OFF_RESERVE = 51
@@ -173,6 +174,7 @@ object ProfileCodec {
     private const val OFF_R2 = 383
     private const val OFF_LEFT_STICK = 394
     private const val OFF_RIGHT_STICK = 410
+    private const val OFF_RGB = 426
 
     private val STANDARD_BUTTON_ORDER = listOf(
         GamepadButton.UP, GamepadButton.DOWN, GamepadButton.LEFT, GamepadButton.RIGHT,
@@ -308,6 +310,61 @@ object ProfileCodec {
         encodeStick(out, OFF_RIGHT_STICK, profile.rightStick)
 
         return out
+    }
+
+    /**
+     * Builds a clean factory-default profile matching Fantech Shooter III (`Rn` in main.js)
+     * with zeroed turbo flags, macro payloads, and remappings.
+     */
+    fun factoryDefault(profileIndex: Int = 1, preserveRgbFrom: ByteArray? = null): ControllerProfile {
+        val cleanRaw = ByteArray(HidConstants.PROFILE_LENGTH)
+        if (preserveRgbFrom != null && preserveRgbFrom.size >= HidConstants.PROFILE_LENGTH) {
+            System.arraycopy(
+                preserveRgbFrom,
+                OFF_RGB,
+                cleanRaw,
+                OFF_RGB,
+                HidConstants.PROFILE_LENGTH - OFF_RGB
+            )
+        }
+        // Dplsrs (RaiseWakeUp = false -> 1, ReportRate = 0 -> 0) and StandbyTime = 10 min
+        cleanRaw[OFF_DPLSRS] = 1
+        cleanRaw[OFF_DPLSRS + 1] = 0
+        cleanRaw[OFF_RESERVE + 6] = 10
+        STANDARD_BUTTON_ORDER.indices.forEach { idx ->
+            cleanRaw[OFF_STANDARD_BUTTONS + idx * MAPPING_LEN + 2] = 12
+        }
+        cleanRaw[OFF_FL1 + 2] = 12
+        cleanRaw[OFF_FR1 + 2] = 12
+        cleanRaw[OFF_L2 + 2] = 12
+        cleanRaw[OFF_R2 + 2] = 12
+
+        val defaultProfile = ControllerProfile(
+            profileName = "Profile ${profileIndex.coerceIn(1, 4)}",
+            motor = MotorConfig(leftVibration = 70, rightVibration = 70),
+            leftStick = StickConfig(centerDeadzone = 5, edgeDeadzone = 100, rawDeadzone = false),
+            rightStick = StickConfig(centerDeadzone = 5, edgeDeadzone = 100, rawDeadzone = false),
+            triggers = TriggerConfig(
+                leftCenterDeadzone = 5,
+                leftEdgeDeadzone = 95,
+                rightCenterDeadzone = 5,
+                rightEdgeDeadzone = 95,
+                leftQuickTrigger = false,
+                rightQuickTrigger = false
+            ),
+            motion = MotionConfig(
+                originalData1 = 0,
+                targetData1 = 0,
+                originalData2 = 255,
+                targetData2 = 127
+            ),
+            swapDpadAndLeftStick = false,
+            dpadDiagonalLock = false,
+            abxySwitch = false,
+            keyMappings = ControllerProfile.defaultMappings(),
+            rawBytes = cleanRaw
+        )
+        return defaultProfile.copy(rawBytes = encode(defaultProfile))
     }
 
     private fun encodeTrigger(

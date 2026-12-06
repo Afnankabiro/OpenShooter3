@@ -504,7 +504,7 @@ class UsbControllerManager(private val context: Context) {
         }
     }
 
-    fun saveProfile(profile: ControllerProfile) {
+    fun saveProfile(profile: ControllerProfile, statusMessage: String? = null) {
         scope.launch {
             val idx = _state.value.activeProfileIndex
             updateState { copy(profile = profile, statusLog = "Writing Profile $idx...") }
@@ -516,7 +516,7 @@ class UsbControllerManager(private val context: Context) {
             sendHid(HidCommands.exitProfileConfig(save = true))
             delay(40)
             sendHid(HidCommands.enterProfileConfig())
-            updateState { copy(statusLog = "Saved Profile $idx to controller") }
+            updateState { copy(statusLog = statusMessage ?: "Saved Profile $idx to controller") }
         }
     }
 

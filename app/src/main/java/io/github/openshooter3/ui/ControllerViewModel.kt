@@ -91,6 +91,18 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
         usbManager.saveProfile(_draftProfile.value)
     }
 
+    fun factoryResetController() {
+        val idx = usbManager.state.value.activeProfileIndex
+        val reset = ProfileCodec.factoryDefault(
+            profileIndex = idx,
+            preserveRgbFrom = _draftProfile.value.rawBytes
+        )
+        _draftProfile.value = reset
+        if (usbManager.state.value.connectionState == ConnectionState.CONNECTED_CONFIG) {
+            usbManager.saveProfile(reset, statusMessage = "Reset Profile $idx to factory settings")
+        }
+    }
+
     fun switchProfile(index: Int) {
         usbManager.loadProfile(index)
     }

@@ -423,6 +423,38 @@ private fun DashboardScreen(
     draft: ControllerProfile
 ) {
     val connState = usbState.connectionState
+    var showFactoryResetDialog by remember { mutableStateOf(false) }
+
+    if (showFactoryResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showFactoryResetDialog = false },
+            title = { Text("Reset to Factory Settings?") },
+            text = {
+                Text(
+                    "This will reset Profile ${usbState.activeProfileIndex} on the controller " +
+                        "(button mappings, stick & trigger deadzones, vibration, and gyro config) " +
+                        "back to factory defaults and write it to the controller."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showFactoryResetDialog = false
+                        vm.factoryResetController()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = FantechColors.Red)
+                ) {
+                    Text("Factory Reset", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFactoryResetDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -478,6 +510,18 @@ private fun DashboardScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Save Profile ${usbState.activeProfileIndex} to Controller")
+                }
+                OutlinedButton(
+                    onClick = { showFactoryResetDialog = true },
+                    enabled = connState == ConnectionState.CONNECTED_CONFIG,
+                    border = BorderStroke(
+                        1.dp,
+                        FantechColors.Red.copy(alpha = if (connState == ConnectionState.CONNECTED_CONFIG) 0.75f else 0.3f)
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Reset Controller to Factory Settings")
                 }
             }
         }
