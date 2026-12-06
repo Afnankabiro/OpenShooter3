@@ -1713,6 +1713,10 @@ private fun FirmwareScreen(vm: ControllerViewModel, onOpenAbout: () -> Unit) {
 
 @Composable
 private fun AboutScreen() {
+    val context = LocalContext.current
+    val versionName = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "1.0.0"
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1723,7 +1727,7 @@ private fun AboutScreen() {
 
         PanelCard {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("About OpenShooter3", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("About OpenShooter3 (v$versionName)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 NoticeSectionText("Open-Source Project (MIT License)", AboutCopy.OPEN_SOURCE_BODY)
                 Text(
                     "Source: https://github.com/Afnankabiro/OpenShooter3",
