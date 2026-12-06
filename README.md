@@ -10,6 +10,9 @@
 
 An original, clean-room Android application (Kotlin + Jetpack Compose) for configuring gamepads directly over **USB-OTG** without root. OpenShooter3 uses a modular `ControllerDriver` architecture with capability-driven screens and a built-in read-only USB/HID diagnostic dumper so new controllers and brands can be added one driver at a time.
 
+## Download
+Grab the latest APK from the **[GitHub Releases](https://github.com/Afnankabiro/OpenShooter3/releases)** page.
+
 ## Screenshots
 
 | Home & On-Board Profiles | Read-Only USB & HID Diagnostics |
