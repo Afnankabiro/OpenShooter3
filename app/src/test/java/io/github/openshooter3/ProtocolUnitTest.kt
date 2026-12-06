@@ -229,5 +229,9 @@ class ProtocolUnitTest {
         assertEquals(200, state.leftTrigger)
         assertEquals(20, state.gyroX)
         assertEquals(-21, state.gyroY)
+
+        val non01 = ByteArray(64)
+        non01[0] = 0x00
+        assertEquals(null, GamepadInputState.parseHidReport(non01))
     }
 }

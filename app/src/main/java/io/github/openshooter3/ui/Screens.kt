@@ -1004,18 +1004,34 @@ private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile, inpu
 
 @Composable
 private fun MotionSensorVisualizer(inputState: GamepadInputState) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Tilt / Gyroscope Attitude Circle
-        val tiltX = (inputState.accelX / 8192f).coerceIn(-1f, 1f)
-        val tiltY = (inputState.accelY / 8192f).coerceIn(-1f, 1f)
-        val gyroDx = (inputState.gyroY / 4000f).coerceIn(-1f, 1f)
-        val gyroDy = (inputState.gyroX / 4000f).coerceIn(-1f, 1f)
+    var smoothGx by remember { mutableStateOf(0f) }
+    var smoothGy by remember { mutableStateOf(0f) }
+    var smoothGz by remember { mutableStateOf(0f) }
+    var smoothAx by remember { mutableStateOf(0f) }
+    var smoothAy by remember { mutableStateOf(0f) }
+    var smoothAz by remember { mutableStateOf(0f) }
 
-        Box(contentAlignment = Alignment.Center) {
+    LaunchedEffect(inputState) {
+        val alpha = 0.2f
+        smoothGx += (inputState.gyroX - smoothGx) * alpha
+        smoothGy += (inputState.gyroY - smoothGy) * alpha
+        smoothGz += (inputState.gyroZ - smoothGz) * alpha
+        smoothAx += (inputState.accelX - smoothAx) * alpha
+        smoothAy += (inputState.accelY - smoothAy) * alpha
+        smoothAz += (inputState.accelZ - smoothAz) * alpha
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val tiltX = (smoothAx / 32768f).coerceIn(-1f, 1f)
+            val tiltY = (smoothAy / 32768f).coerceIn(-1f, 1f)
+            val gyroDx = (smoothGy / 32768f).coerceIn(-1f, 1f)
+            val gyroDy = (smoothGx / 32768f).coerceIn(-1f, 1f)
+
             Canvas(
                 modifier = Modifier
                     .size(130.dp)
@@ -1028,35 +1044,51 @@ private fun MotionSensorVisualizer(inputState: GamepadInputState) {
                 drawLine(Color(0xFF2C2E35), Offset(0f, r), Offset(size.width, r), strokeWidth = 2f)
                 drawLine(Color(0xFF2C2E35), Offset(r, 0f), Offset(r, size.height), strokeWidth = 2f)
 
-                // Tilt bubble (cyan)
                 val accelPos = Offset(center.x + tiltX * (r * 0.72f), center.y + tiltY * (r * 0.72f))
-                drawCircle(Color(0xFF40C4FF), 11f, accelPos)
+                drawCircle(Color(0xFF40C4FF), 10f, accelPos)
 
-                // Gyro velocity vector (red)
                 val gyroPos = Offset(center.x + gyroDx * (r * 0.8f), center.y + gyroDy * (r * 0.8f))
-                drawLine(FantechColors.Red, center, gyroPos, strokeWidth = 5f)
-                drawCircle(FantechColors.Red, 8f, gyroPos)
+                drawLine(FantechColors.Red, center, gyroPos, strokeWidth = 4f)
+                drawCircle(FantechColors.Red, 7f, gyroPos)
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Gyro X: ${smoothGx.roundToInt()}   Y: ${smoothGy.roundToInt()}   Z: ${smoothGz.roundToInt()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = Color.White
+                )
+                LinearProgressIndicator(
+                    progress = { ((smoothGx / 65536f) + 0.5f).coerceIn(0f, 1f) },
+                    color = FantechColors.Red,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LinearProgressIndicator(
+                    progress = { ((smoothGy / 65536f) + 0.5f).coerceIn(0f, 1f) },
+                    color = FantechColors.Red,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LinearProgressIndicator(
+                    progress = { ((smoothGz / 65536f) + 0.5f).coerceIn(0f, 1f) },
+                    color = FantechColors.Red,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Accel X: ${smoothAx.roundToInt()}   Y: ${smoothAy.roundToInt()}   Z: ${smoothAz.roundToInt()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = Color(0xFF40C4FF)
+                )
             }
         }
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Gyro X: ${inputState.gyroX}   Y: ${inputState.gyroY}   Z: ${inputState.gyroZ}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-            LinearProgressIndicator(
-                progress = { ((inputState.gyroX / 8000f) + 0.5f).coerceIn(0f, 1f) },
-                color = FantechColors.Red,
-                modifier = Modifier.fillMaxWidth()
+        if (inputState.rawReportHex.isNotEmpty()) {
+            Text(
+                "HID[0..31]: ${inputState.rawReportHex}",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = FantechColors.TextMuted
             )
-            LinearProgressIndicator(
-                progress = { ((inputState.gyroY / 8000f) + 0.5f).coerceIn(0f, 1f) },
-                color = FantechColors.Red,
-                modifier = Modifier.fillMaxWidth()
-            )
-            LinearProgressIndicator(
-                progress = { ((inputState.gyroZ / 8000f) + 0.5f).coerceIn(0f, 1f) },
-                color = FantechColors.Red,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text("Accel X: ${inputState.accelX}   Y: ${inputState.accelY}   Z: ${inputState.accelZ}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = Color(0xFF40C4FF))
         }
     }
 }
@@ -1181,6 +1213,14 @@ private fun TesterScreen(
                 if (hidState.rawStatusHex.isNotEmpty()) {
                     Text(
                         "HID Raw[5..11]: ${hidState.rawStatusHex}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = FantechColors.TextMuted
+                    )
+                }
+                if (hidState.rawReportHex.isNotEmpty()) {
+                    Text(
+                        "HID[0..31]: ${hidState.rawReportHex}",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = FantechColors.TextMuted

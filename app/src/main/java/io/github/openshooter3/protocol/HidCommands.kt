@@ -212,11 +212,12 @@ data class GamepadInputState(
     val accelX: Int = 0,
     val accelY: Int = 0,
     val accelZ: Int = 0,
-    val rawStatusHex: String = ""
+    val rawStatusHex: String = "",
+    val rawReportHex: String = ""
 ) {
     companion object {
         fun parseHidReport(buf: ByteArray): GamepadInputState? {
-            if (buf.size < 10) return null
+            if (buf.size < 10 || buf[0] != 0x01.toByte()) return null
             fun normX(raw: Int): Float {
                 val v = raw - 128
                 return if (v == 0) 0f else if (v > 0) v / 127f else v / 128f
@@ -265,6 +266,8 @@ data class GamepadInputState(
 
             val statusHex = buf.copyOfRange(5, minOf(12, buf.size))
                 .joinToString(" ") { "%02X".format(it) }
+            val fullHex = buf.copyOfRange(0, minOf(32, buf.size))
+                .joinToString(" ") { "%02X".format(it) }
 
             return GamepadInputState(
                 leftStickX = normX(buf[1].toInt() and 0xFF),
@@ -281,7 +284,8 @@ data class GamepadInputState(
                 accelX = int16Le(18),
                 accelY = int16Le(20),
                 accelZ = int16Le(22),
-                rawStatusHex = statusHex
+                rawStatusHex = statusHex,
+                rawReportHex = fullHex
             )
         }
     }

@@ -119,6 +119,7 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
             KeyEvent.KEYCODE_VOLUME_UP,
             KeyEvent.KEYCODE_VOLUME_DOWN,
             KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_BACK,
             KeyEvent.KEYCODE_POWER -> return false
         }
         val label = when (event.keyCode) {
