@@ -585,27 +585,31 @@ class UsbControllerManager(private val context: Context) {
                         }
 
                         if (iface.interfaceClass == UsbConstants.USB_CLASS_HID) {
-                            val descBuf = ByteArray(512)
+                            val descBuf = ByteArray(1024)
                             val descLen = conn.controlTransfer(0x81, 0x06, 0x2200, iface.id, descBuf, descBuf.size, 500)
                             if (descLen > 0) {
                                 val desc = descBuf.copyOf(descLen)
-                                sb.appendLine("    HID ReportDesc ($descLen B): ${desc.take(96).joinToString(" ") { "%02X".format(it) }}${if (descLen > 96) " ..." else ""}")
+                                sb.appendLine("    HID ReportDesc ($descLen B):")
+                                desc.toList().chunked(24).forEach { chunk ->
+                                    sb.appendLine("      " + chunk.joinToString(" ") { "%02X".format(it) })
+                                }
                             } else {
                                 sb.appendLine("    HID ReportDesc failed (ret=$descLen)")
                             }
                         }
                     }
 
-                    // Probe safe read-only commands on first available HID interface
-                    val hidIf = (0 until target.interfaceCount).map { target.getInterface(it) }
-                        .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_HID }
-                    if (hidIf != null) {
+                    // Probe safe read-only commands on all HID interfaces
+                    val hidIfs = (0 until target.interfaceCount).map { target.getInterface(it) }
+                        .filter { it.interfaceClass == UsbConstants.USB_CLASS_HID }
+                    for (hidIf in hidIfs) {
                         var inEp: UsbEndpoint? = null
                         var outEp: UsbEndpoint? = null
                         for (e in 0 until hidIf.endpointCount) {
                             val ep = hidIf.getEndpoint(e)
                             if (ep.direction == UsbConstants.USB_DIR_IN) inEp = ep else outEp = ep
                         }
+                        sb.appendLine("  Probing HID IF${hidIf.id} (in=${inEp != null}, out=${outEp != null}):")
 
                         val probes = listOf(
                             "ReadFW(0x07)" to HidCommands.readFirmwareVersion(),
@@ -619,17 +623,27 @@ class UsbControllerManager(private val context: Context) {
                             } else {
                                 conn.controlTransfer(0x21, 0x09, 0x020F, hidIf.id, pkt, pkt.size, 300)
                             }
-                            var replyHex = "none"
+                            val ctrlRes = conn.controlTransfer(0x21, 0x09, 0x020F, hidIf.id, pkt, pkt.size, 200)
+                            var non01Reply = "none"
+                            var sample01 = "none"
                             if (inEp != null) {
                                 val rBuf = ByteArray(maxOf(64, inEp.maxPacketSize))
-                                repeat(3) {
-                                    val rLen = conn.bulkTransfer(inEp, rBuf, rBuf.size, 120)
-                                    if (rLen > 0 && replyHex == "none") {
-                                        replyHex = rBuf.copyOf(rLen).joinToString(" ") { "%02X".format(it) }
+                                repeat(15) {
+                                    val rLen = conn.bulkTransfer(inEp, rBuf, rBuf.size, 40)
+                                    if (rLen > 0) {
+                                        val first = rBuf[0].toInt() and 0xFF
+                                        if (first != 0x01 && non01Reply == "none") {
+                                            non01Reply = rBuf.copyOf(rLen).joinToString(" ") { "%02X".format(it) }
+                                        } else if (first == 0x01 && sample01 == "none") {
+                                            sample01 = rBuf.copyOf(minOf(16, rLen)).joinToString(" ") { "%02X".format(it) } + "..."
+                                        }
                                     }
                                 }
                             }
-                            sb.appendLine("  Probe $label -> tx=$outRes, rx=$replyHex")
+                            val featBuf = ByteArray(64)
+                            val featLen = conn.controlTransfer(0xA1, 0x01, 0x0310, hidIf.id, featBuf, featBuf.size, 200)
+                            val featStr = if (featLen > 0) featBuf.copyOf(featLen).joinToString(" ") { "%02X".format(it) } else "ret=$featLen"
+                            sb.appendLine("    $label -> epTx=$outRes ctrlTx=$ctrlRes rxNon01=$non01Reply feat10=$featStr (rx01=$sample01)")
                         }
                     }
 
