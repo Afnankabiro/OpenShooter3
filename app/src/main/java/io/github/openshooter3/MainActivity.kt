@@ -1,5 +1,7 @@
 package io.github.openshooter3
 
+import android.content.Intent
+import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -22,6 +24,14 @@ class MainActivity : ComponentActivity() {
             OpenShooterTheme {
                 OpenShooter3App(viewModel)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            viewModel.usbManager.scanAndConnect()
         }
     }
 

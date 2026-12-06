@@ -166,6 +166,7 @@ private fun DashboardScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val badgeColor = when (connState) {
                     ConnectionState.CONNECTED_CONFIG -> Color(0xFF4CAF50)
+                    ConnectionState.CONNECTED_GAMEPAD_OTHER_MODE -> Color(0xFFFFB300)
                     ConnectionState.CONNECTED_UDISK_DFU -> Color(0xFFFFB300)
                     ConnectionState.PERMISSION_REQUIRED -> Color(0xFF40C4FF)
                     ConnectionState.DISCONNECTED -> Color(0xFFFF5252)
@@ -175,6 +176,55 @@ private fun DashboardScreen(
                     Text(deviceName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
                 Text("State: $connState • FW: $fwVersion", style = MaterialTheme.typography.bodySmall)
+                if (connState == ConnectionState.CONNECTED_GAMEPAD_OTHER_MODE) {
+                    Text(
+                        "Tip: Your controller is in standard Gamepad/XInput mode. To configure profiles or flash firmware, connect via USB-C cable and hold Home+Capture (or Home) for 3 seconds to switch to Software Mode (0x0284:0x028C).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFFD54F)
+                    )
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("USB & Input Diagnostics", style = MaterialTheme.typography.titleSmall)
+                    TextButton(onClick = { vm.usbManager.scanAndConnect() }) { Text("Refresh") }
+                }
+                if (usbState.detectedUsbDevices.isEmpty()) {
+                    Text("No USB-OTG devices visible to Android.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    usbState.detectedUsbDevices.forEach { dev ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${dev.productName} (${dev.vidPidHex})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                Text("${dev.interfaceSummary} • Perm=${dev.hasPermission}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            OutlinedButton(onClick = { vm.usbManager.connectByDeviceId(dev.deviceId) }) {
+                                Text("Connect")
+                            }
+                        }
+                    }
+                }
+                if (usbState.detectedInputDevices.isNotEmpty()) {
+                    Text("Android Input Gamepads:", style = MaterialTheme.typography.labelMedium)
+                    usbState.detectedInputDevices.forEach { inp ->
+                        Text(
+                            "• ${inp.name} (0x%04X:0x%04X)".format(inp.vendorId, inp.productId),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 

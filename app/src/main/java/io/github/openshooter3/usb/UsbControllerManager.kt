@@ -12,6 +12,7 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.view.InputDevice
 import io.github.openshooter3.dfu.DfuResponseAssembler
 import io.github.openshooter3.dfu.HidDfuProtocol
 import io.github.openshooter3.dfu.UfwImage
@@ -38,9 +39,30 @@ import java.nio.ByteOrder
 enum class ConnectionState {
     DISCONNECTED,
     PERMISSION_REQUIRED,
+    CONNECTED_GAMEPAD_OTHER_MODE,
     CONNECTED_CONFIG,
     CONNECTED_UDISK_DFU
 }
+
+data class UsbDeviceSummary(
+    val deviceId: Int,
+    val vendorId: Int,
+    val productId: Int,
+    val productName: String,
+    val interfaceSummary: String,
+    val isConfigMode: Boolean,
+    val hasPermission: Boolean
+) {
+    val vidPidHex: String
+        get() = "0x%04X:0x%04X".format(vendorId, productId)
+}
+
+data class InputDeviceSummary(
+    val id: Int,
+    val name: String,
+    val vendorId: Int,
+    val productId: Int
+)
 
 data class ControllerSessionState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
@@ -51,6 +73,8 @@ data class ControllerSessionState(
     val inputState: GamepadInputState = GamepadInputState(),
     val calibrationStatus: HidResponse.CalibrationStatus? = null,
     val dfuProgress: Int? = null,
+    val detectedUsbDevices: List<UsbDeviceSummary> = emptyList(),
+    val detectedInputDevices: List<InputDeviceSummary> = emptyList(),
     val statusLog: String = "Connect Shooter III via USB-OTG"
 )
 
@@ -66,14 +90,15 @@ class UsbControllerManager(private val context: Context) {
     val state: StateFlow<ControllerSessionState> = _state.asStateFlow()
 
     private var connection: UsbDeviceConnection? = null
+    private var claimedInterfaces = mutableListOf<UsbInterface>()
     private var configInterface: UsbInterface? = null
     private var configInEp: UsbEndpoint? = null
     private var configOutEp: UsbEndpoint? = null
-    private var gamepadInterface: UsbInterface? = null
     private var gamepadInEp: UsbEndpoint? = null
     private var currentDevice: UsbDevice? = null
 
-    private var readerJob: Job? = null
+    private var configReaderJob: Job? = null
+    private var gamepadReaderJob: Job? = null
     private var heartbeatJob: Job? = null
 
     private val profileBuffer = ByteArray(HidConstants.PROFILE_LENGTH)
@@ -90,7 +115,8 @@ class UsbControllerManager(private val context: Context) {
                     if (granted && dev != null) {
                         openDevice(dev)
                     } else {
-                        updateState { copy(statusLog = "USB permission denied") }
+                        updateState { copy(statusLog = "USB permission denied for ${dev?.productName ?: "device"}") }
+                        refreshDeviceLists()
                     }
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanAndConnect()
@@ -99,6 +125,7 @@ class UsbControllerManager(private val context: Context) {
                     if (dev?.deviceId == currentDevice?.deviceId) {
                         disconnect()
                     }
+                    refreshDeviceLists()
                 }
             }
         }
@@ -111,7 +138,8 @@ class UsbControllerManager(private val context: Context) {
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            // RECEIVER_EXPORTED is required for system USB broadcasts on Android 13/14+
+            context.registerReceiver(usbReceiver, filter, Context.RECEIVER_EXPORTED)
         } else {
             context.registerReceiver(usbReceiver, filter)
         }
@@ -123,57 +151,127 @@ class UsbControllerManager(private val context: Context) {
         disconnect()
     }
 
+    fun refreshDeviceLists() {
+        val usbSummaries = usbManager.deviceList.values.map { dev ->
+            val ifDesc = (0 until dev.interfaceCount).joinToString(", ") { i ->
+                val intf = dev.getInterface(i)
+                "IF$i(cls=${intf.interfaceClass},sub=${intf.interfaceSubclass},ep=${intf.endpointCount})"
+            }
+            UsbDeviceSummary(
+                deviceId = dev.deviceId,
+                vendorId = dev.vendorId,
+                productId = dev.productId,
+                productName = runCatching { dev.productName }.getOrNull() ?: dev.deviceName,
+                interfaceSummary = ifDesc,
+                isConfigMode = dev.vendorId == HidConstants.VID_CONFIG && dev.productId == HidConstants.PID_CONFIG,
+                hasPermission = usbManager.hasPermission(dev)
+            )
+        }
+
+        val inputSummaries = InputDevice.getDeviceIds().mapNotNull { id ->
+            val d = InputDevice.getDevice(id) ?: return@mapNotNull null
+            val isGamepad = (d.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                (d.sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+            if (!isGamepad) return@mapNotNull null
+            InputDeviceSummary(
+                id = d.id,
+                name = d.name ?: "Gamepad $id",
+                vendorId = d.vendorId,
+                productId = d.productId
+            )
+        }
+
+        updateState {
+            copy(
+                detectedUsbDevices = usbSummaries,
+                detectedInputDevices = inputSummaries
+            )
+        }
+    }
+
     fun scanAndConnect() {
+        refreshDeviceLists()
         val devices = usbManager.deviceList.values
-        val target = devices.firstOrNull { isSupportedUsbDevice(it) }
+        val target = devices.firstOrNull { it.vendorId == HidConstants.VID_CONFIG && it.productId == HidConstants.PID_CONFIG }
+            ?: devices.firstOrNull { isKnownRelatedUsbDevice(it) }
+            ?: devices.firstOrNull()
+
         if (target == null) {
+            val btGamepad = _state.value.detectedInputDevices.firstOrNull()
             updateState {
                 copy(
                     connectionState = ConnectionState.DISCONNECTED,
-                    deviceName = "No Controller Detected",
-                    statusLog = "Connect Shooter III (0x0284:0x028C) via USB-OTG"
+                    deviceName = btGamepad?.name ?: "No USB Controller Detected",
+                    statusLog = if (btGamepad != null) {
+                        "Input device '${btGamepad.name}' detected via Android Input (no USB-OTG config interface)"
+                    } else {
+                        "No USB devices found. Check OTG cable / phone OTG setting."
+                    }
                 )
             }
             return
         }
 
+        connectToUsbDevice(target)
+    }
+
+    fun connectByDeviceId(deviceId: Int) {
+        val dev = usbManager.deviceList.values.firstOrNull { it.deviceId == deviceId } ?: return
+        connectToUsbDevice(dev)
+    }
+
+    private fun connectToUsbDevice(target: UsbDevice) {
         if (usbManager.hasPermission(target)) {
             openDevice(target)
         } else {
+            val safeName = runCatching { target.productName }.getOrNull() ?: "USB Device"
             updateState {
                 copy(
                     connectionState = ConnectionState.PERMISSION_REQUIRED,
-                    deviceName = target.productName ?: "Shooter III",
+                    deviceName = "$safeName (0x%04X:0x%04X)".format(target.vendorId, target.productId),
                     statusLog = "Requesting USB permission..."
                 )
             }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-            val pi = PendingIntent.getBroadcast(context, 0, Intent(ACTION_USB_PERMISSION), flags)
-            usbManager.requestPermission(target, pi)
+            runCatching {
+                val permIntent = Intent(ACTION_USB_PERMISSION).setPackage(context.packageName)
+                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val pi = PendingIntent.getBroadcast(context, target.deviceId, permIntent, flags)
+                usbManager.requestPermission(target, pi)
+            }.onFailure { err ->
+                updateState { copy(statusLog = "USB permission request error: ${err.message}") }
+            }
         }
     }
 
-    private fun isSupportedUsbDevice(dev: UsbDevice): Boolean {
+    private fun isKnownRelatedUsbDevice(dev: UsbDevice): Boolean {
         val vid = dev.vendorId
         val pid = dev.productId
         return (vid == HidConstants.VID_CONFIG && pid == HidConstants.PID_CONFIG) ||
             (vid == HidConstants.VID_DONGLE_ALT1 && pid == HidConstants.PID_DONGLE_ALT1) ||
             (vid == HidConstants.VID_DONGLE_ALT2 && pid == HidConstants.PID_DONGLE_ALT2) ||
-            (vid == HidConstants.VID_JIELI_DFU)
+            (vid == HidConstants.VID_JIELI_DFU) ||
+            vid == 0x045E || // Microsoft / XInput
+            vid == 0x057E || // Switch Pro
+            vid == 0x054C || // PS4/DS
+            vid == HidConstants.VID_CONFIG ||
+            vid == HidConstants.VID_DONGLE_ALT1
     }
 
     private fun openDevice(device: UsbDevice) {
         disconnect()
         val conn = usbManager.openDevice(device)
         if (conn == null) {
-            updateState { copy(statusLog = "Failed to open USB device") }
+            updateState { copy(statusLog = "Failed to open USB device 0x%04X:0x%04X".format(device.vendorId, device.productId)) }
             return
         }
 
         currentDevice = device
         connection = conn
 
-        // Check for USB Mass Storage (UDisk DFU mode)
         val mscIf = (0 until device.interfaceCount)
             .map { device.getInterface(it) }
             .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_MASS_STORAGE }
@@ -185,16 +283,18 @@ class UsbControllerManager(private val context: Context) {
                     statusLog = "Device in UDisk DFU recovery mode"
                 )
             }
+            refreshDeviceLists()
             return
         }
 
-        // Locate HID interfaces: claim vendor-specific HID interfaces for config & gamepad
+        val isConfigVidPid = device.vendorId == HidConstants.VID_CONFIG && device.productId == HidConstants.PID_CONFIG
         val hidInterfaces = (0 until device.interfaceCount)
             .map { device.getInterface(it) }
             .filter { it.interfaceClass == UsbConstants.USB_CLASS_HID }
 
         for (iface in hidInterfaces) {
             if (!conn.claimInterface(iface, true)) continue
+            claimedInterfaces += iface
             var inEp: UsbEndpoint? = null
             var outEp: UsbEndpoint? = null
             for (i in 0 until iface.endpointCount) {
@@ -206,18 +306,13 @@ class UsbControllerManager(private val context: Context) {
                 configInterface = iface
                 configInEp = inEp
                 configOutEp = outEp
-            } else if (configInterface == null && inEp != null && iface.id == hidInterfaces.last().id) {
-                configInterface = iface
-                configInEp = inEp
-            } else if (gamepadInterface == null && inEp != null) {
-                gamepadInterface = iface
+            } else if (gamepadInEp == null && inEp != null) {
                 gamepadInEp = inEp
             }
         }
 
         if (configInterface == null && hidInterfaces.isNotEmpty()) {
-            val fallback = hidInterfaces.first()
-            conn.claimInterface(fallback, true)
+            val fallback = hidInterfaces.last()
             configInterface = fallback
             for (i in 0 until fallback.endpointCount) {
                 val ep = fallback.getEndpoint(i)
@@ -226,13 +321,26 @@ class UsbControllerManager(private val context: Context) {
             }
         }
 
+        if (!isConfigVidPid) {
+            updateState {
+                copy(
+                    connectionState = ConnectionState.CONNECTED_GAMEPAD_OTHER_MODE,
+                    deviceName = "${device.productName ?: "Gamepad"} (0x%04X:0x%04X)".format(device.vendorId, device.productId),
+                    statusLog = "Connected in non-config mode (0x%04X:0x%04X). Hold Home+Capture (or Home) 3s wired to enter 0x0284:0x028C Config Mode.".format(device.vendorId, device.productId)
+                )
+            }
+            refreshDeviceLists()
+            return
+        }
+
         updateState {
             copy(
                 connectionState = ConnectionState.CONNECTED_CONFIG,
                 deviceName = device.productName ?: "Shooter III WGP13S",
-                statusLog = "Connected — initializing session"
+                statusLog = "Connected (0x0284:0x028C) — reading controller..."
             )
         }
+        refreshDeviceLists()
 
         startReadLoops()
         startHeartbeat()
@@ -248,30 +356,38 @@ class UsbControllerManager(private val context: Context) {
     }
 
     private fun startReadLoops() {
-        readerJob?.cancel()
-        readerJob = scope.launch {
-            val buf = ByteArray(HidConstants.REPORT_SIZE)
-            while (isActive) {
-                val ep = configInEp ?: break
-                val read = connection?.bulkTransfer(ep, buf, buf.size, 100) ?: -1
-                if (read > 0) {
-                    val pkt = buf.copyOf(read)
-                    val dfuBlock = dfuAssembler.feedHidReport(pkt)
-                    if (dfuBlock != null) {
-                        dfuResponseWaiter?.invoke(dfuBlock)
-                    } else if (pkt[0] == HidConstants.REPORT_ID_IN) {
-                        handleConfigResponse(HidResponse.parse(pkt))
-                    } else {
-                        GamepadInputState.parseHidReport(pkt)?.let { gp ->
-                            updateState { copy(inputState = gp) }
+        configReaderJob?.cancel()
+        gamepadReaderJob?.cancel()
+
+        configInEp?.let { ep ->
+            configReaderJob = scope.launch {
+                val buf = ByteArray(maxOf(HidConstants.REPORT_SIZE, ep.maxPacketSize))
+                while (isActive) {
+                    val read = connection?.bulkTransfer(ep, buf, buf.size, 150) ?: -1
+                    if (read > 0) {
+                        val pkt = buf.copyOf(read)
+                        val dfuBlock = dfuAssembler.feedHidReport(pkt)
+                        if (dfuBlock != null) {
+                            dfuResponseWaiter?.invoke(dfuBlock)
+                        } else if (pkt[0] == HidConstants.REPORT_ID_IN) {
+                            handleConfigResponse(HidResponse.parse(pkt))
+                        } else {
+                            GamepadInputState.parseHidReport(pkt)?.let { gp ->
+                                updateState { copy(inputState = gp) }
+                            }
                         }
                     }
                 }
-                val gpEp = gamepadInEp
-                if (gpEp != null) {
-                    val gpRead = connection?.bulkTransfer(gpEp, buf, buf.size, 20) ?: -1
-                    if (gpRead > 0) {
-                        GamepadInputState.parseHidReport(buf.copyOf(gpRead))?.let { gp ->
+            }
+        }
+
+        gamepadInEp?.let { ep ->
+            gamepadReaderJob = scope.launch {
+                val buf = ByteArray(maxOf(HidConstants.REPORT_SIZE, ep.maxPacketSize))
+                while (isActive) {
+                    val read = connection?.bulkTransfer(ep, buf, buf.size, 100) ?: -1
+                    if (read > 0) {
+                        GamepadInputState.parseHidReport(buf.copyOf(read))?.let { gp ->
                             updateState { copy(inputState = gp) }
                         }
                     }
@@ -326,7 +442,6 @@ class UsbControllerManager(private val context: Context) {
             return conn.bulkTransfer(outEp, report, report.size, 500) >= 0
         }
         val iface = configInterface ?: return false
-        // Fallback: HID Class SET_REPORT (Output report type = 0x02)
         val reportId = report.firstOrNull()?.toInt()?.and(0xFF) ?: 0
         return conn.controlTransfer(
             0x21,
@@ -438,9 +553,6 @@ class UsbControllerManager(private val context: Context) {
         }
     }
 
-    /**
-     * Wraps a 16-byte JieLi SCSI CDB in USB Mass Storage Bulk-Only Transport (CBW).
-     */
     fun sendUdiskScsiCommand(cdb16: ByteArray, dataInLen: Int = 0): ByteArray? {
         val dev = currentDevice ?: return null
         val conn = connection ?: return null
@@ -461,7 +573,7 @@ class UsbControllerManager(private val context: Context) {
 
         val cbw = ByteArray(31)
         val bb = ByteBuffer.wrap(cbw).order(ByteOrder.LITTLE_ENDIAN)
-        bb.putInt(0, 0x43425355) // "USBC"
+        bb.putInt(0, 0x43425355)
         bb.putInt(4, 0x12345678)
         bb.putInt(8, dataInLen)
         cbw[12] = if (dataInLen > 0) 0x80.toByte() else 0x00
@@ -479,16 +591,16 @@ class UsbControllerManager(private val context: Context) {
     }
 
     fun disconnect() {
-        readerJob?.cancel()
+        configReaderJob?.cancel()
+        gamepadReaderJob?.cancel()
         heartbeatJob?.cancel()
-        configInterface?.let { runCatching { connection?.releaseInterface(it) } }
-        gamepadInterface?.let { runCatching { connection?.releaseInterface(it) } }
+        claimedInterfaces.forEach { runCatching { connection?.releaseInterface(it) } }
+        claimedInterfaces.clear()
         runCatching { connection?.close() }
         connection = null
         configInterface = null
         configInEp = null
         configOutEp = null
-        gamepadInterface = null
         gamepadInEp = null
         currentDevice = null
         updateState { copy(connectionState = ConnectionState.DISCONNECTED) }
