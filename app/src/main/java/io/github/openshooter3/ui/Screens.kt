@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
@@ -103,8 +104,7 @@ private data class NavTab(val label: String, val icon: ImageVector)
 fun OpenShooter3App(vm: ControllerViewModel) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("openshooter3_prefs", Context.MODE_PRIVATE) }
-    var disclaimerAccepted by remember { mutableStateOf(prefs.getBoolean("disclaimer_accepted_v1", false)) }
-    var showDisclaimer by remember { mutableStateOf(!disclaimerAccepted) }
+    var showFirstLaunchNotice by remember { mutableStateOf(!prefs.getBoolean("disclaimer_accepted_v1", false)) }
 
     val usbState by vm.usbState.collectAsState()
     val draft by vm.draftProfile.collectAsState()
@@ -112,15 +112,12 @@ fun OpenShooter3App(vm: ControllerViewModel) {
     val androidDebug by vm.androidEventDebug.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    if (showDisclaimer) {
-        DisclaimerDialog(
-            canDismiss = disclaimerAccepted,
+    if (showFirstLaunchNotice) {
+        FirstLaunchDisclaimerDialog(
             onAcknowledge = {
                 prefs.edit().putBoolean("disclaimer_accepted_v1", true).apply()
-                disclaimerAccepted = true
-                showDisclaimer = false
-            },
-            onDismiss = { showDisclaimer = false }
+                showFirstLaunchNotice = false
+            }
         )
     }
 
@@ -139,7 +136,8 @@ fun OpenShooter3App(vm: ControllerViewModel) {
         NavTab("Sticks", Icons.Default.Tune),
         NavTab("Motion", Icons.Default.ScreenRotation),
         NavTab("Tester", Icons.Default.Build),
-        NavTab("Firmware", Icons.Default.SystemUpdate)
+        NavTab("Firmware", Icons.Default.SystemUpdate),
+        NavTab("About", Icons.Default.Info)
     )
 
     Surface(
@@ -176,7 +174,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                             draft = draft,
                             androidInput = androidInput,
                             androidDebug = androidDebug,
-                            onOpenDisclaimer = { showDisclaimer = true }
+                            onOpenAbout = { selectedTab = 6 }
                         )
                     }
                 }
@@ -211,12 +209,19 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                             TextButton(onClick = { vm.usbManager.scanAndConnect() }) {
                                 Text("Scan")
                             }
+                            androidx.compose.material3.IconButton(onClick = { selectedTab = 6 }) {
+                                Icon(
+                                    Icons.Default.Info,
+                                    contentDescription = "About",
+                                    tint = if (selectedTab == 6) FantechColors.Red else FantechColors.TextMuted
+                                )
+                            }
                         }
                     )
                 },
                 bottomBar = {
                     NavigationBar(containerColor = FantechColors.BgPanel) {
-                        tabs.forEachIndexed { idx, tab ->
+                        tabs.take(6).forEachIndexed { idx, tab ->
                             NavigationBarItem(
                                 selected = selectedTab == idx,
                                 onClick = { selectedTab = idx },
@@ -240,7 +245,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                         draft = draft,
                         androidInput = androidInput,
                         androidDebug = androidDebug,
-                        onOpenDisclaimer = { showDisclaimer = true }
+                        onOpenAbout = { selectedTab = 6 }
                     )
                 }
             }
@@ -307,45 +312,50 @@ private fun SidebarNavigation(
         Spacer(Modifier.height(4.dp))
         Text("CONFIGURATION", style = MaterialTheme.typography.labelSmall, color = FantechColors.TextMuted)
 
-        tabs.forEachIndexed { idx, tab ->
-            val selected = selectedTab == idx
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) FantechColors.BgElevated else Color.Transparent)
-                    .border(
-                        width = if (selected) 1.dp else 0.dp,
-                        color = if (selected) FantechColors.Red else Color.Transparent,
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                    .clickable { onSelectTab(idx) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-            ) {
-                Box(
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            tabs.forEachIndexed { idx, tab ->
+                val selected = selectedTab == idx
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
-                        .width(3.dp)
-                        .height(18.dp)
-                        .background(if (selected) FantechColors.Red else Color.Transparent, RoundedCornerShape(2.dp))
-                )
-                Icon(
-                    tab.icon,
-                    contentDescription = tab.label,
-                    tint = if (selected) FantechColors.Red else FantechColors.TextMuted,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    tab.label,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) FantechColors.TextPrimary else FantechColors.TextMuted,
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) FantechColors.BgElevated else Color.Transparent)
+                        .border(
+                            width = if (selected) 1.dp else 0.dp,
+                            color = if (selected) FantechColors.Red else Color.Transparent,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .clickable { onSelectTab(idx) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(18.dp)
+                            .background(if (selected) FantechColors.Red else Color.Transparent, RoundedCornerShape(2.dp))
+                    )
+                    Icon(
+                        tab.icon,
+                        contentDescription = tab.label,
+                        tint = if (selected) FantechColors.Red else FantechColors.TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        tab.label,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) FantechColors.TextPrimary else FantechColors.TextMuted,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
             }
         }
-
-        Spacer(Modifier.weight(1f))
 
         Button(
             onClick = onSaveProfile,
@@ -423,34 +433,50 @@ private fun TabContent(
     draft: ControllerProfile,
     androidInput: GamepadInputState,
     androidDebug: String,
-    onOpenDisclaimer: () -> Unit
+    onOpenAbout: () -> Unit
 ) {
     when (selectedTab) {
-        0 -> DashboardScreen(vm, usbState, draft, onOpenDisclaimer)
+        0 -> DashboardScreen(vm, usbState, draft, onOpenAbout)
         1 -> MappingScreen(vm, draft)
         2 -> SticksAndMotorsScreen(vm, draft)
         3 -> MotionScreen(vm, draft, usbState.inputState)
         4 -> TesterScreen(usbState.inputState, androidInput, androidDebug)
-        5 -> FirmwareScreen(vm, onOpenDisclaimer)
+        5 -> FirmwareScreen(vm, onOpenAbout)
+        6 -> AboutScreen()
+    }
+}
+
+private object AboutCopy {
+    const val OPEN_SOURCE_BODY =
+        "OpenShooter3 is an unofficial, independent open-source USB controller companion released under the MIT License and provided \"AS IS\" without warranty of any kind, express or implied."
+    const val NO_AFFILIATION_BODY =
+        "The developer of OpenShooter3 is not affiliated with, endorsed by, or connected to Fantech, GameSir, JieLi, Microsoft, or any other controller brand or hardware manufacturer. All product names and trademarks belong to their respective owners."
+    const val FIRMWARE_RISK_BODY =
+        "Flashing firmware over USB HID or UDisk recovery writes directly to your controller's internal flash memory and carries serious risk of permanently bricking or damaging the hardware — especially if you flash an incompatible or corrupted .ufw file, lose battery/USB power, or unplug the cable mid-update. Firmware flashing is done strictly at your own risk."
+}
+
+@Composable
+private fun NoticeSectionText(
+    heading: String,
+    body: String,
+    headingColor: Color = Color.White,
+    bodyColor: Color = FantechColors.TextMuted
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(heading, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = headingColor)
+        Text(body, style = MaterialTheme.typography.bodySmall, color = bodyColor)
     }
 }
 
 @Composable
-private fun DisclaimerDialog(
-    canDismiss: Boolean,
-    onAcknowledge: () -> Unit,
-    onDismiss: () -> Unit
-) {
+private fun FirstLaunchDisclaimerDialog(onAcknowledge: () -> Unit) {
     AlertDialog(
-        onDismissRequest = { if (canDismiss) onDismiss() },
-        properties = DialogProperties(
-            dismissOnBackPress = canDismiss,
-            dismissOnClickOutside = canDismiss
-        ),
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
         containerColor = FantechColors.BgCard,
         title = {
             Text(
-                "Disclaimer & Firmware Risk Notice",
+                "Welcome to OpenShooter3",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = Color.White
@@ -461,40 +487,13 @@ private fun DisclaimerDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    "1. Independent Open-Source Project",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-                Text(
-                    "OpenShooter3 is an unofficial, independent open-source project provided \"AS IS\" without warranty of any kind, express or implied.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FantechColors.TextMuted
-                )
-
-                Text(
-                    "2. No Affiliation",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-                Text(
-                    "The developer of OpenShooter3 is not affiliated with, endorsed by, or connected to Fantech, GameSir, JieLi, Microsoft, or any other controller manufacturer or brand. All trademarks and product names belong to their respective owners.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FantechColors.TextMuted
-                )
-
-                Text(
+                NoticeSectionText("1. Independent Open-Source Project", AboutCopy.OPEN_SOURCE_BODY)
+                NoticeSectionText("2. No Affiliation", AboutCopy.NO_AFFILIATION_BODY)
+                NoticeSectionText(
                     "3. Firmware Flashing Risks",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = FantechColors.Amber
-                )
-                Text(
-                    "Flashing firmware over USB HID or UDisk recovery writes directly to your controller's internal flash memory and carries serious risk of permanently bricking or damaging the hardware — especially if you flash an incompatible/corrupted .ufw file, lose battery/USB power, or unplug the cable mid-update. Firmware flashing is done strictly at your own risk.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFE6D5B8)
+                    AboutCopy.FIRMWARE_RISK_BODY,
+                    headingColor = FantechColors.Amber,
+                    bodyColor = Color(0xFFE6D5B8)
                 )
             }
         },
@@ -503,7 +502,7 @@ private fun DisclaimerDialog(
                 onClick = onAcknowledge,
                 colors = ButtonDefaults.buttonColors(containerColor = FantechColors.Red)
             ) {
-                Text(if (canDismiss) "Close" else "I Understand & Accept", color = Color.White)
+                Text("I Understand & Accept", color = Color.White)
             }
         }
     )
@@ -531,7 +530,7 @@ private fun DashboardScreen(
     vm: ControllerViewModel,
     usbState: ControllerSessionState,
     draft: ControllerProfile,
-    onOpenDisclaimer: () -> Unit
+    onOpenAbout: () -> Unit
 ) {
     val connState = usbState.connectionState
     var showFactoryResetDialog by remember { mutableStateOf(false) }
@@ -756,8 +755,8 @@ private fun DashboardScreen(
                 color = FantechColors.TextMuted,
                 modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
-            TextButton(onClick = onOpenDisclaimer) {
-                Text("Disclaimer")
+            TextButton(onClick = onOpenAbout) {
+                Text("About")
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -1612,7 +1611,7 @@ private fun StickVisualizer(label: String, x: Float, y: Float) {
 }
 
 @Composable
-private fun FirmwareScreen(vm: ControllerViewModel, onOpenDisclaimer: () -> Unit) {
+private fun FirmwareScreen(vm: ControllerViewModel, onOpenAbout: () -> Unit) {
     val context = LocalContext.current
     val usbState by vm.usbState.collectAsState()
     val ufwStatus by vm.ufwStatus.collectAsState()
@@ -1643,8 +1642,8 @@ private fun FirmwareScreen(vm: ControllerViewModel, onOpenDisclaimer: () -> Unit
                     style = MaterialTheme.typography.bodySmall,
                     color = FantechColors.TextMuted
                 )
-                TextButton(onClick = onOpenDisclaimer) {
-                    Text("View Disclaimer & Firmware Risk Notice")
+                TextButton(onClick = onOpenAbout) {
+                    Text("View About & Firmware Risk Notice")
                 }
                 OutlinedButton(
                     onClick = { picker.launch(arrayOf("*/*")) },
@@ -1709,5 +1708,58 @@ private fun FirmwareScreen(vm: ControllerViewModel, onOpenDisclaimer: () -> Unit
                 TextButton(onClick = { showConfirm = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun AboutScreen() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Spacer(Modifier.height(4.dp))
+
+        PanelCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("About OpenShooter3", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                NoticeSectionText("Open-Source Project (MIT License)", AboutCopy.OPEN_SOURCE_BODY)
+                Text(
+                    "Source: https://github.com/Afnankabiro/OpenShooter3",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FantechColors.TextMuted
+                )
+            }
+        }
+
+        PanelCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Supported Controllers & Requests", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                NoticeSectionText(
+                    "Currently Supported",
+                    "Only the Fantech Shooter III (WGP13S) controller is supported right now. Other USB controllers connect safely in read-only diagnostic mode."
+                )
+                NoticeSectionText(
+                    "Request Support for Your Controller",
+                    "Want your controller model added? Go to Home → USB & Input Diagnostics → Dump USB Info → Copy Log in each wired/dongle mode and send it along with your exact controller brand and model name."
+                )
+            }
+        }
+
+        PanelCard {
+            NoticeSectionText("No Affiliation", AboutCopy.NO_AFFILIATION_BODY)
+        }
+
+        PanelCard {
+            NoticeSectionText(
+                "Firmware Flashing Risks",
+                AboutCopy.FIRMWARE_RISK_BODY,
+                headingColor = FantechColors.Amber,
+                bodyColor = Color(0xFFE6D5B8)
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
     }
 }
