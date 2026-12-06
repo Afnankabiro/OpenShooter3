@@ -10,8 +10,10 @@ import io.github.openshooter3.protocol.GamepadButton
 import io.github.openshooter3.protocol.GamepadInputState
 import io.github.openshooter3.protocol.MotionConfig
 import io.github.openshooter3.protocol.MotorConfig
+import io.github.openshooter3.protocol.ProfileCodec
 import io.github.openshooter3.protocol.StickConfig
 import io.github.openshooter3.protocol.TriggerConfig
+import io.github.openshooter3.usb.ConnectionState
 import io.github.openshooter3.usb.ControllerSessionState
 import io.github.openshooter3.usb.UsbControllerManager
 import kotlinx.coroutines.flow.MutableStateFlow
