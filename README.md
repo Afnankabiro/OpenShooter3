@@ -1,10 +1,28 @@
-# OpenShooter3 — Open-Source Android USB Controller Companion
+<p align="center">
+  <img src="docs/images/logo.png" alt="OpenShooter3 Logo" width="160" />
+</p>
+
+<h1 align="center">OpenShooter3 — Open-Source Android USB Controller Companion</h1>
 
 > **Disclaimer:** This is an **unofficial, independent open-source project**. It is **not** affiliated with, endorsed by, or supported by Fantech, GameSir, JieLi, or any other controller manufacturer. All product names and trademarks belong to their respective owners.
 >
 > **Firmware Flashing Warning:** Flashing firmware over USB carries inherent risk. Do not disconnect the controller during an update. This software is provided **"AS IS"** without warranty of any kind.
 
 An original, clean-room Android application (Kotlin + Jetpack Compose) for configuring gamepads directly over **USB-OTG** without root. OpenShooter3 uses a modular `ControllerDriver` architecture with capability-driven screens and a built-in read-only USB/HID diagnostic dumper so new controllers and brands can be added one driver at a time.
+
+## Screenshots
+
+| Home & On-Board Profiles | Read-Only USB & HID Diagnostics |
+| :---: | :---: |
+| ![Home & On-Board Profiles](docs/images/screen_home_profiles.jpg) | ![Read-Only USB & HID Diagnostics](docs/images/screen_usb_diagnostics.jpg) |
+
+| Button & Paddle Mapping | Sticks, Layout & Vibration |
+| :---: | :---: |
+| ![Button & Paddle Mapping](docs/images/screen_mapping.jpg) | ![Sticks, Layout & Vibration](docs/images/screen_sticks_motors.jpg) |
+
+| Gyroscope & Motion Mapping | Live Controller Tester |
+| :---: | :---: |
+| ![Gyroscope & Motion Mapping](docs/images/screen_motion.jpg) | ![Live Controller Tester](docs/images/screen_tester.jpg) |
 
 ## Currently Supported Controllers
 - **Fantech Shooter III (WGP13S)** — Full on-board configuration (XInput / `UsagePage 0xFFF0` mode)
