@@ -129,6 +129,16 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
             KeyEvent.KEYCODE_APP_SWITCH,
             KeyEvent.KEYCODE_POWER -> return false
         }
+        // Ignore synthetic D-Pad events generated from joystick axes (scanCode == 0 and no GAMEPAD flag)
+        val isSyntheticDpad = event.scanCode == 0 &&
+            (event.source and android.view.InputDevice.SOURCE_GAMEPAD) == 0 &&
+            event.keyCode in setOf(
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT
+            )
+        if (isSyntheticDpad) return false
         val label = when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> "A"
             KeyEvent.KEYCODE_BUTTON_B -> "B"

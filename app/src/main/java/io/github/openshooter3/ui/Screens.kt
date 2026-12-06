@@ -393,7 +393,7 @@ private fun TabContent(
         0 -> DashboardScreen(vm, usbState, draft)
         1 -> MappingScreen(vm, draft)
         2 -> SticksAndMotorsScreen(vm, draft)
-        3 -> MotionScreen(vm, draft, usbState.inputState)
+        3 -> MotionScreen(vm, draft)
         4 -> TesterScreen(usbState.inputState, androidInput, androidDebug)
         5 -> FirmwareScreen(vm)
     }
@@ -828,7 +828,7 @@ private fun SticksAndMotorsScreen(vm: ControllerViewModel, draft: ControllerProf
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile, inputState: GamepadInputState) {
+private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile) {
     val m = draft.motion
     var btnExpanded by remember { mutableStateOf(false) }
 
@@ -844,8 +844,8 @@ private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile, inpu
         Spacer(Modifier.height(4.dp))
         PanelCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Live Motion Sensor Visualizer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                MotionSensorVisualizer(inputState = inputState)
+                Text("Motion Axis & Stick Mapping", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                MotionPcStyleDiagram(m)
             }
         }
         PanelCard {
@@ -1006,88 +1006,105 @@ private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile, inpu
 }
 
 @Composable
-private fun MotionSensorVisualizer(inputState: GamepadInputState) {
-    // 1g accelerometer magnitude on WGP13S is ~4650; gyro rate is signed 16-bit
-    val tiltX = (inputState.accelX / 4650f).coerceIn(-1f, 1f)
-    val tiltY = (inputState.accelY / 4650f).coerceIn(-1f, 1f)
-    val gyroDx = (inputState.gyroY / 8192f).coerceIn(-1f, 1f)
-    val gyroDy = (inputState.gyroX / 8192f).coerceIn(-1f, 1f)
+private fun MotionPcStyleDiagram(m: MotionConfig) {
+    val active = m.activateBehavior != 0
+    val yawActive = active && (m.motionAxis == 0 || m.motionAxis == 1)
+    val rollActive = active && (m.motionAxis == 0 || m.motionAxis == 2)
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Left: Controller Gyro Yaw / Roll diagram (matching PC static/motion icons)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Canvas(
                 modifier = Modifier
-                    .size(130.dp)
-                    .background(FantechColors.BgCanvas, CircleShape)
-                    .border(1.5.dp, FantechColors.Border, CircleShape)
+                    .size(160.dp, 110.dp)
+                    .background(FantechColors.BgCanvas, RoundedCornerShape(10.dp))
+                    .border(1.dp, FantechColors.Border, RoundedCornerShape(10.dp))
             ) {
-                val r = size.minDimension / 2f
-                val center = Offset(r, r)
-                drawCircle(Color(0xFF2C2E35), r * 0.65f, center, style = Stroke(2f))
-                drawLine(Color(0xFF2C2E35), Offset(0f, r), Offset(size.width, r), strokeWidth = 2f)
-                drawLine(Color(0xFF2C2E35), Offset(r, 0f), Offset(r, size.height), strokeWidth = 2f)
+                val cx = size.width / 2f
+                val cy = size.height / 2f
 
-                val accelPos = Offset(center.x + tiltX * (r * 0.72f), center.y + tiltY * (r * 0.72f))
-                drawCircle(Color(0xFF40C4FF), 10f, accelPos)
+                // Minimalist controller body outline
+                drawRoundRect(
+                    color = Color(0xFF2D2F37),
+                    topLeft = Offset(cx - 46f, cy - 22f),
+                    size = Size(92f, 44f),
+                    cornerRadius = CornerRadius(18f, 18f)
+                )
+                drawRoundRect(
+                    color = if (active) FantechColors.Red else FantechColors.Border,
+                    topLeft = Offset(cx - 46f, cy - 22f),
+                    size = Size(92f, 44f),
+                    cornerRadius = CornerRadius(18f, 18f),
+                    style = Stroke(width = 2.5f)
+                )
 
-                val gyroPos = Offset(center.x + gyroDx * (r * 0.8f), center.y + gyroDy * (r * 0.8f))
-                drawLine(FantechColors.Red, center, gyroPos, strokeWidth = 4f)
-                drawCircle(FantechColors.Red, 7f, gyroPos)
+                // Yaw arc (horizontal rotation)
+                if (yawActive) {
+                    drawArc(
+                        color = FantechColors.Red,
+                        startAngle = 200f,
+                        sweepAngle = 140f,
+                        useCenter = false,
+                        topLeft = Offset(cx - 66f, cy - 36f),
+                        size = Size(132f, 36f),
+                        style = Stroke(width = 4f)
+                    )
+                }
+
+                // Roll arc (tilt side-to-side)
+                if (rollActive) {
+                    drawArc(
+                        color = Color(0xFF40C4FF),
+                        startAngle = 20f,
+                        sweepAngle = 140f,
+                        useCenter = false,
+                        topLeft = Offset(cx - 58f, cy + 4f),
+                        size = Size(116f, 36f),
+                        style = Stroke(width = 4f)
+                    )
+                }
             }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    "Gyro (deg/s raw): X=${inputState.gyroX}  Y=${inputState.gyroY}  Z=${inputState.gyroZ}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = Color.White
-                )
-                SignedCenterBar(value = (inputState.gyroX / 8192f).coerceIn(-1f, 1f), color = FantechColors.Red)
-                SignedCenterBar(value = (inputState.gyroY / 8192f).coerceIn(-1f, 1f), color = FantechColors.Red)
-                SignedCenterBar(value = (inputState.gyroZ / 8192f).coerceIn(-1f, 1f), color = FantechColors.Red)
-                Text(
-                    "Tilt (1g≈4650): X=${inputState.accelX}  Y=${inputState.accelY}  Z=${inputState.accelZ}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = Color(0xFF40C4FF)
-                )
-                Text(
-                    "Note: PC app shows static Yaw/Roll diagrams + curve below; this monitor reads the live 6-axis stream.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FantechColors.TextMuted
-                )
-            }
-        }
-        if (inputState.rawReportHex.isNotEmpty()) {
             Text(
-                "HID[0..31]: ${inputState.rawReportHex}",
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
-                color = FantechColors.TextMuted
+                when (m.motionAxis) {
+                    1 -> "Gyro: Yaw"
+                    2 -> "Gyro: Roll"
+                    else -> "Gyro: Yaw + Roll"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = if (active) Color.White else FantechColors.TextMuted
             )
         }
-    }
-}
 
-@Composable
-private fun SignedCenterBar(value: Float, color: Color) {
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(6.dp)
-            .background(Color(0xFF17181C), RoundedCornerShape(3.dp))
-    ) {
-        val mid = size.width / 2f
-        drawLine(FantechColors.Border, Offset(mid, 0f), Offset(mid, size.height), strokeWidth = 2f)
-        val span = (size.width / 2f) * value.coerceIn(-1f, 1f)
-        if (span >= 0f) {
-            drawRect(color, Offset(mid, 0f), Size(span, size.height))
-        } else {
-            drawRect(color, Offset(mid + span, 0f), Size(-span, size.height))
+        // Right: Stick Output Axis indicator (Aim RS / Steer LS + Active X/Y)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Canvas(
+                modifier = Modifier
+                    .size(110.dp)
+                    .background(FantechColors.BgCanvas, CircleShape)
+                    .border(1.5.dp, if (active) FantechColors.Red else FantechColors.Border, CircleShape)
+            ) {
+                val r = size.minDimension / 2f
+                val c = Offset(r, r)
+                drawCircle(Color(0xFF2D2F37), r * 0.42f, c)
+                // Horizontal X axis arrow
+                val hColor = if (active) FantechColors.Red else FantechColors.TextMuted
+                drawLine(hColor, Offset(18f, r), Offset(size.width - 18f, r), strokeWidth = 5f)
+                // Vertical Y axis arrow (active only when activeAxis == 0)
+                if (m.activeAxis == 0) {
+                    drawLine(hColor, Offset(r, 18f), Offset(r, size.height - 18f), strokeWidth = 5f)
+                }
+                drawCircle(Color.White, 7f, c)
+            }
+            Text(
+                (if (m.mapToRightStick) "Aim (RS)" else "Steer (LS)") +
+                    if (m.activeAxis == 0) " • X+Y" else " • X",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (active) Color.White else FantechColors.TextMuted
+            )
         }
     }
 }
@@ -1248,7 +1265,7 @@ private fun GamepadDiagramCanvas(
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(230.dp)
+            .height(175.dp)
     ) {
         val w = size.width
         val h = size.height

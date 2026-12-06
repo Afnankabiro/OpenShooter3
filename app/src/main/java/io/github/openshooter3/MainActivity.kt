@@ -52,6 +52,10 @@ class MainActivity : ComponentActivity() {
             (event.source and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
         if (isExternal && (event.action == MotionEvent.ACTION_MOVE || event.action == MotionEvent.ACTION_HOVER_MOVE)) {
             viewModel.onAndroidMotionEvent(event)
+            if (viewModel.isTesterTabActive) {
+                // Consume on Tester so Android does not synthesize fake DPAD KeyEvents from Left Stick
+                return true
+            }
         }
         return super.dispatchGenericMotionEvent(event)
     }
