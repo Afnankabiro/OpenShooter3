@@ -393,7 +393,7 @@ private fun TabContent(
         0 -> DashboardScreen(vm, usbState, draft)
         1 -> MappingScreen(vm, draft)
         2 -> SticksAndMotorsScreen(vm, draft)
-        3 -> MotionScreen(vm, draft)
+        3 -> MotionScreen(vm, draft, usbState.inputState)
         4 -> TesterScreen(usbState.inputState, androidInput, androidDebug)
         5 -> FirmwareScreen(vm)
     }
@@ -828,7 +828,7 @@ private fun SticksAndMotorsScreen(vm: ControllerViewModel, draft: ControllerProf
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile) {
+private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile, inputState: GamepadInputState) {
     val m = draft.motion
     var btnExpanded by remember { mutableStateOf(false) }
 
@@ -845,7 +845,7 @@ private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile) {
         PanelCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Motion Axis & Stick Mapping", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                MotionPcStyleDiagram(m)
+                MotionPcStyleDiagram(m, inputState)
             }
         }
         PanelCard {
@@ -1006,10 +1006,12 @@ private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile) {
 }
 
 @Composable
-private fun MotionPcStyleDiagram(m: MotionConfig) {
+private fun MotionPcStyleDiagram(m: MotionConfig, inputState: GamepadInputState) {
     val active = m.activateBehavior != 0
     val yawActive = active && (m.motionAxis == 0 || m.motionAxis == 1)
     val rollActive = active && (m.motionAxis == 0 || m.motionAxis == 2)
+    val stickX = if (m.mapToRightStick) inputState.rightStickX else inputState.leftStickX
+    val stickY = if (m.mapToRightStick) inputState.rightStickY else inputState.leftStickY
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1020,7 +1022,7 @@ private fun MotionPcStyleDiagram(m: MotionConfig) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Canvas(
                 modifier = Modifier
-                    .size(160.dp, 110.dp)
+                    .size(180.dp, 120.dp)
                     .background(FantechColors.BgCanvas, RoundedCornerShape(10.dp))
                     .border(1.dp, FantechColors.Border, RoundedCornerShape(10.dp))
             ) {
@@ -1030,48 +1032,53 @@ private fun MotionPcStyleDiagram(m: MotionConfig) {
                 // Minimalist controller body outline
                 drawRoundRect(
                     color = Color(0xFF2D2F37),
-                    topLeft = Offset(cx - 46f, cy - 22f),
-                    size = Size(92f, 44f),
-                    cornerRadius = CornerRadius(18f, 18f)
+                    topLeft = Offset(cx - 52f, cy - 24f),
+                    size = Size(104f, 48f),
+                    cornerRadius = CornerRadius(20f, 20f)
                 )
                 drawRoundRect(
                     color = if (active) FantechColors.Red else FantechColors.Border,
-                    topLeft = Offset(cx - 46f, cy - 22f),
-                    size = Size(92f, 44f),
-                    cornerRadius = CornerRadius(18f, 18f),
-                    style = Stroke(width = 2.5f)
+                    topLeft = Offset(cx - 52f, cy - 24f),
+                    size = Size(104f, 48f),
+                    cornerRadius = CornerRadius(20f, 20f),
+                    style = Stroke(width = 3f)
                 )
 
-                // Yaw arc (horizontal rotation)
+                // Yaw arc + arrowheads (horizontal rotation)
                 if (yawActive) {
                     drawArc(
                         color = FantechColors.Red,
                         startAngle = 200f,
                         sweepAngle = 140f,
                         useCenter = false,
-                        topLeft = Offset(cx - 66f, cy - 36f),
-                        size = Size(132f, 36f),
-                        style = Stroke(width = 4f)
+                        topLeft = Offset(cx - 72f, cy - 44f),
+                        size = Size(144f, 38f),
+                        style = Stroke(width = 4.5f)
                     )
+                    drawCircle(FantechColors.Red, 5f, Offset(cx - 67f, cy - 30f))
+                    drawCircle(FantechColors.Red, 5f, Offset(cx + 67f, cy - 30f))
                 }
 
-                // Roll arc (tilt side-to-side)
+                // Roll arc + endpoints (tilt side-to-side)
                 if (rollActive) {
                     drawArc(
                         color = Color(0xFF40C4FF),
                         startAngle = 20f,
                         sweepAngle = 140f,
                         useCenter = false,
-                        topLeft = Offset(cx - 58f, cy + 4f),
-                        size = Size(116f, 36f),
-                        style = Stroke(width = 4f)
+                        topLeft = Offset(cx - 64f, cy + 6f),
+                        size = Size(128f, 38f),
+                        style = Stroke(width = 4.5f)
                     )
+                    drawCircle(Color(0xFF40C4FF), 5f, Offset(cx - 59f, cy + 31f))
+                    drawCircle(Color(0xFF40C4FF), 5f, Offset(cx + 59f, cy + 31f))
                 }
             }
             Text(
-                when (m.motionAxis) {
-                    1 -> "Gyro: Yaw"
-                    2 -> "Gyro: Roll"
+                when {
+                    !active -> "Gyro: Off"
+                    m.motionAxis == 1 -> "Gyro: Yaw"
+                    m.motionAxis == 2 -> "Gyro: Roll"
                     else -> "Gyro: Yaw + Roll"
                 },
                 style = MaterialTheme.typography.labelMedium,
@@ -1079,29 +1086,54 @@ private fun MotionPcStyleDiagram(m: MotionConfig) {
             )
         }
 
-        // Right: Stick Output Axis indicator (Aim RS / Steer LS + Active X/Y)
+        // Right: Stick Output Axis indicator (Aim RS / Steer LS + Active X/Y + Invert badges)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Canvas(
-                modifier = Modifier
-                    .size(110.dp)
-                    .background(FantechColors.BgCanvas, CircleShape)
-                    .border(1.5.dp, if (active) FantechColors.Red else FantechColors.Border, CircleShape)
-            ) {
-                val r = size.minDimension / 2f
-                val c = Offset(r, r)
-                drawCircle(Color(0xFF2D2F37), r * 0.42f, c)
-                // Horizontal X axis arrow
-                val hColor = if (active) FantechColors.Red else FantechColors.TextMuted
-                drawLine(hColor, Offset(18f, r), Offset(size.width - 18f, r), strokeWidth = 5f)
-                // Vertical Y axis arrow (active only when activeAxis == 0)
-                if (m.activeAxis == 0) {
-                    drawLine(hColor, Offset(r, 18f), Offset(r, size.height - 18f), strokeWidth = 5f)
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(
+                    modifier = Modifier
+                        .size(120.dp)
+                        .background(FantechColors.BgCanvas, CircleShape)
+                        .border(2.dp, if (active) FantechColors.Red else FantechColors.Border, CircleShape)
+                ) {
+                    val r = size.minDimension / 2f
+                    val c = Offset(r, r)
+                    drawCircle(Color(0xFF2D2F37), r * 0.42f, c)
+                    val hColor = if (active) FantechColors.Red else FantechColors.TextMuted
+                    // Horizontal X axis
+                    drawLine(hColor, Offset(16f, r), Offset(size.width - 16f, r), strokeWidth = 4f)
+                    drawCircle(hColor, 5f, Offset(16f, r))
+                    drawCircle(hColor, 5f, Offset(size.width - 16f, r))
+                    // Vertical Y axis (active only when activeAxis == 0)
+                    if (m.activeAxis == 0) {
+                        drawLine(hColor, Offset(r, 16f), Offset(r, size.height - 16f), strokeWidth = 4f)
+                        drawCircle(hColor, 5f, Offset(r, 16f))
+                        drawCircle(hColor, 5f, Offset(r, size.height - 16f))
+                    }
+                    // Live PC-style MotionIndicator crosshair (driven by LS/RS stick output)
+                    val pos = Offset(
+                        c.x + stickX.coerceIn(-1f, 1f) * (r - 18f),
+                        c.y + stickY.coerceIn(-1f, 1f) * (r - 18f)
+                    )
+                    drawCircle(Color(0xFF1A1C21), 14f, c)
+                    drawLine(Color.White, Offset(pos.x - 9f, pos.y), Offset(pos.x + 9f, pos.y), strokeWidth = 3f)
+                    drawLine(Color.White, Offset(pos.x, pos.y - 9f), Offset(pos.x, pos.y + 9f), strokeWidth = 3f)
+                    drawCircle(FantechColors.Red, 4.5f, pos)
                 }
-                drawCircle(Color.White, 7f, c)
+                Text(
+                    if (m.mapToRightStick) "RS" else "LS",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White
+                )
             }
+            val invTags = buildList {
+                if (m.invertX) add("Inv X")
+                if (m.invertY) add("Inv Y")
+            }.joinToString(" ")
             Text(
                 (if (m.mapToRightStick) "Aim (RS)" else "Steer (LS)") +
-                    if (m.activeAxis == 0) " • X+Y" else " • X",
+                    (if (m.activeAxis == 0) " • X+Y" else " • X") +
+                    (if (invTags.isNotEmpty()) " ($invTags)" else ""),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (active) Color.White else FantechColors.TextMuted
             )
@@ -1251,6 +1283,11 @@ private fun TesterScreen(
                         color = Color(0xFF40C4FF)
                     )
                 }
+                Text(
+                    "Note: Turbo is handled internally by controller hardware and does not report a standalone key.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FantechColors.TextMuted
+                )
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -1349,12 +1386,12 @@ private fun GamepadDiagramCanvas(
         } else rsCenter
         drawCircle(btnColor(Color(0xFF6B7080), "RSB", "RSB (R3)"), 16f * u, rsKnob)
 
-        // Center cluster: Select, Home, Start, Snap, Turbo
+        // Center cluster: Select, Home, Start, Turbo (left), Snap (right)
         drawCircle(btnColor(names = arrayOf("Select")), 7f * u, Offset(cx - 24f * u, cy - 10f * u))
         drawCircle(btnColor(Color(0xFF525663), "Home"), 11f * u, Offset(cx, cy - 12f * u))
         drawCircle(btnColor(names = arrayOf("Start")), 7f * u, Offset(cx + 24f * u, cy - 10f * u))
-        drawRoundRect(btnColor(names = arrayOf("Snap", "Capture")), Offset(cx - 19f * u, cy + 10f * u), Size(14f * u, 9f * u), CornerRadius(3f * u, 3f * u))
-        drawRoundRect(btnColor(names = arrayOf("Turbo", "M")), Offset(cx + 5f * u, cy + 10f * u), Size(14f * u, 9f * u), CornerRadius(3f * u, 3f * u))
+        drawRoundRect(btnColor(names = arrayOf("Turbo", "M")), Offset(cx - 19f * u, cy + 10f * u), Size(14f * u, 9f * u), CornerRadius(3f * u, 3f * u))
+        drawRoundRect(btnColor(names = arrayOf("Snap", "Capture")), Offset(cx + 5f * u, cy + 10f * u), Size(14f * u, 9f * u), CornerRadius(3f * u, 3f * u))
 
         // Face buttons Y (top), A (bottom), X (left), B (right)
         val face = Offset(cx + bodyW * 0.28f, cy - bodyH * 0.10f)
