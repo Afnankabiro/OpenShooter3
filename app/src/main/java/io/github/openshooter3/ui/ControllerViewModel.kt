@@ -10,7 +10,6 @@ import io.github.openshooter3.protocol.GamepadButton
 import io.github.openshooter3.protocol.GamepadInputState
 import io.github.openshooter3.protocol.MotionConfig
 import io.github.openshooter3.protocol.MotorConfig
-import io.github.openshooter3.protocol.ProfileCodec
 import io.github.openshooter3.protocol.StickConfig
 import io.github.openshooter3.protocol.TriggerConfig
 import io.github.openshooter3.usb.ConnectionState
@@ -95,9 +94,9 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
 
     fun factoryResetController() {
         val idx = usbManager.state.value.activeProfileIndex
-        val reset = ProfileCodec.factoryDefault(
+        val reset = usbManager.createFactoryDefaultProfile(
             profileIndex = idx,
-            preserveRgbFrom = _draftProfile.value.rawBytes
+            preserveRawFrom = _draftProfile.value.rawBytes
         )
         _draftProfile.value = reset
         if (usbManager.state.value.connectionState == ConnectionState.CONNECTED_CONFIG) {

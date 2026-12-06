@@ -468,10 +468,15 @@ private fun DashboardScreen(
                     ConnectionDot(connState)
                     Text(usbState.deviceName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
+                Text(
+                    "Driver: ${usbState.capabilities.brand} • ${usbState.capabilities.displayName} (${usbState.activeDriverId})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FantechColors.TextMuted
+                )
                 Text("State: $connState  •  Firmware: ${usbState.firmwareVersion}", style = MaterialTheme.typography.bodySmall)
                 if (connState == ConnectionState.CONNECTED_GAMEPAD_OTHER_MODE) {
                     Text(
-                        "Controller is in non-config mode. Switch to PC XInput mode (0x045E:0x028E) for full configuration, or tap 'Probe HID' below.",
+                        usbState.statusLog,
                         style = MaterialTheme.typography.bodySmall,
                         color = FantechColors.Amber
                     )
@@ -511,37 +516,41 @@ private fun DashboardScreen(
                 ) {
                     Text("Save Profile ${usbState.activeProfileIndex} to Controller")
                 }
-                OutlinedButton(
-                    onClick = { showFactoryResetDialog = true },
-                    enabled = connState == ConnectionState.CONNECTED_CONFIG,
-                    border = BorderStroke(
-                        1.dp,
-                        FantechColors.Red.copy(alpha = if (connState == ConnectionState.CONNECTED_CONFIG) 0.75f else 0.3f)
-                    ),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Reset Controller to Factory Settings")
+                if (usbState.capabilities.supportsFactoryReset) {
+                    OutlinedButton(
+                        onClick = { showFactoryResetDialog = true },
+                        enabled = connState == ConnectionState.CONNECTED_CONFIG,
+                        border = BorderStroke(
+                            1.dp,
+                            FantechColors.Red.copy(alpha = if (connState == ConnectionState.CONNECTED_CONFIG) 0.75f else 0.3f)
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Reset Controller to Factory Settings")
+                    }
                 }
             }
         }
 
-        PanelCard {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Calibration", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.usbManager.setCalibration(1) }, modifier = Modifier.weight(1f)) {
-                        Text("Start Calibration")
+        if (usbState.capabilities.supportsCalibration) {
+            PanelCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Calibration", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.usbManager.setCalibration(1) }, modifier = Modifier.weight(1f)) {
+                            Text("Start Calibration")
+                        }
+                        OutlinedButton(onClick = { vm.usbManager.setCalibration(0) }, modifier = Modifier.weight(1f)) {
+                            Text("Finish / Stop")
+                        }
                     }
-                    OutlinedButton(onClick = { vm.usbManager.setCalibration(0) }, modifier = Modifier.weight(1f)) {
-                        Text("Finish / Stop")
+                    usbState.calibrationStatus?.let { cal ->
+                        Text(
+                            "Mode ${cal.mode}: LT=${cal.ltDone} RT=${cal.rtDone} LS=${cal.lsDone} RS=${cal.rsDone} Gyro=${cal.sensorDone}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
-                }
-                usbState.calibrationStatus?.let { cal ->
-                    Text(
-                        "Mode ${cal.mode}: LT=${cal.ltDone} RT=${cal.rtDone} LS=${cal.lsDone} RS=${cal.rsDone} Gyro=${cal.sensorDone}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
             }
         }
@@ -556,10 +565,16 @@ private fun DashboardScreen(
                 ) {
                     Text("USB & Input Diagnostics", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { vm.usbManager.probeDiagnostics() }) { Text("Probe HID") }
+                        TextButton(onClick = { vm.usbManager.dumpUsbDescriptors() }) { Text("Dump USB Info") }
+                        TextButton(onClick = { vm.usbManager.probeT7Protocol() }) { Text("Probe T7") }
                         TextButton(onClick = { vm.usbManager.scanAndConnect() }) { Text("Refresh") }
                     }
                 }
+                Text(
+                    "For adding new controllers: tap 'Dump USB Info' (safe, read-only) and 'Copy Log' in each wired/dongle mode.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FantechColors.TextMuted
+                )
                 if (usbState.detectedUsbDevices.isEmpty()) {
                     Text("No USB-OTG devices visible to Android.", style = MaterialTheme.typography.bodySmall, color = FantechColors.TextMuted)
                 } else {
@@ -595,7 +610,7 @@ private fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Probe Output:", style = MaterialTheme.typography.labelMedium)
+                        Text("Diagnostic Output:", style = MaterialTheme.typography.labelMedium)
                         TextButton(onClick = { clipboard.setText(AnnotatedString(usbState.diagnosticsLog)) }) {
                             Text("Copy Log")
                         }

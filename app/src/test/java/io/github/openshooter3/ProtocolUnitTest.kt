@@ -3,6 +3,11 @@ package io.github.openshooter3
 import io.github.openshooter3.dfu.DfuResponseAssembler
 import io.github.openshooter3.dfu.HidDfuProtocol
 import io.github.openshooter3.dfu.JieLiCrypto
+import io.github.openshooter3.driver.ControllerRegistry
+import io.github.openshooter3.driver.DriverMatchConfidence
+import io.github.openshooter3.driver.DriverUsbHint
+import io.github.openshooter3.driver.FantechShooter3Driver
+import io.github.openshooter3.usb.UsbDescriptorDumper
 import io.github.openshooter3.protocol.ControllerProfile
 import io.github.openshooter3.protocol.GamepadButton
 import io.github.openshooter3.protocol.GamepadInputState
@@ -272,5 +277,56 @@ class ProtocolUnitTest {
         assertEquals(factory.triggers, decoded.triggers)
         assertEquals(factory.motion, decoded.motion)
         assertEquals(factory.keyMappings, decoded.keyMappings)
+    }
+
+    @Test
+    fun registryResolvesFantechByUsagePageAndRejectsUnknownBrands() {
+        val fff0Desc = byteArrayOf(0x06, 0xF0.toByte(), 0xFF.toByte(), 0x09, 0x40)
+        val resFff0 = ControllerRegistry.resolve(
+            DriverUsbHint(vendorId = 0x045E, productId = 0x028E, hidReportDescriptors = listOf(fff0Desc))
+        )
+        assertEquals(DriverMatchConfidence.CONFIG_CAPABLE, resFff0.confidence)
+        assertEquals(FantechShooter3Driver.id, resFff0.driver?.id)
+
+        val resDirect = ControllerRegistry.resolve(
+            DriverUsbHint(vendorId = HidConstants.VID_CONFIG, productId = HidConstants.PID_CONFIG)
+        )
+        assertEquals(DriverMatchConfidence.CONFIG_CAPABLE, resDirect.confidence)
+
+        val resOtherMode = ControllerRegistry.resolve(
+            DriverUsbHint(vendorId = 0x05AC, productId = 0x033E)
+        )
+        assertEquals(DriverMatchConfidence.FALLBACK_OTHER_MODE, resOtherMode.confidence)
+        assertEquals(FantechShooter3Driver.id, resOtherMode.driver?.id)
+
+        val resUnknown = ControllerRegistry.resolve(
+            DriverUsbHint(vendorId = 0x1234, productId = 0x5678)
+        )
+        assertEquals(DriverMatchConfidence.NONE, resUnknown.confidence)
+        assertEquals(null, resUnknown.driver)
+    }
+
+    @Test
+    fun usbDescriptorDumperSummarizesUsagePagesAndReportIds() {
+        // Real IF1 snippet from WGP13S: UsagePage 0x01, ReportID 0x03, UsagePage 0xFFF0, ReportID 0x10, 0x01, 0x05, 0x0F
+        val desc = byteArrayOf(
+            0x05, 0x01, 0x09, 0x06, 0xA1.toByte(), 0x01, 0x85.toByte(), 0x03,
+            0x75, 0x08, 0x95.toByte(), 0x01, 0x81.toByte(), 0x02, 0x91.toByte(), 0x02,
+            0xC0.toByte(),
+            0x06, 0xF0.toByte(), 0xFF.toByte(), 0x09, 0x40, 0xA1.toByte(), 0x01,
+            0x06, 0x00, 0xFF.toByte(), 0x09, 0x00, 0x85.toByte(), 0x10, 0x81.toByte(), 0x02,
+            0x85.toByte(), 0x01, 0x81.toByte(), 0x02,
+            0x85.toByte(), 0x05, 0x91.toByte(), 0x02,
+            0x85.toByte(), 0x0F, 0x91.toByte(), 0x02,
+            0xC0.toByte()
+        )
+        val summary = UsbDescriptorDumper.summarizeHidReportDescriptor(desc)
+        assertTrue(0x0001 in summary.usagePages)
+        assertTrue(0xFFF0 in summary.usagePages)
+        assertTrue(0xFF00 in summary.usagePages)
+        assertEquals(listOf(0x03, 0x10, 0x01, 0x05, 0x0F), summary.reportIds)
+        assertTrue(summary.hasInput)
+        assertTrue(summary.hasOutput)
+        assertTrue(!summary.hasFeature)
     }
 }
