@@ -10,6 +10,7 @@ import io.github.openshooter3.protocol.GamepadButton
 import io.github.openshooter3.protocol.GamepadInputState
 import io.github.openshooter3.protocol.MotorConfig
 import io.github.openshooter3.protocol.StickConfig
+import io.github.openshooter3.protocol.TriggerConfig
 import io.github.openshooter3.usb.ControllerSessionState
 import io.github.openshooter3.usb.UsbControllerManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +63,14 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
 
     fun updateRightStick(transform: StickConfig.() -> StickConfig) {
         _draftProfile.value = _draftProfile.value.copy(rightStick = _draftProfile.value.rightStick.transform())
+    }
+
+    fun updateTriggers(transform: TriggerConfig.() -> TriggerConfig) {
+        _draftProfile.value = _draftProfile.value.copy(triggers = _draftProfile.value.triggers.transform())
+    }
+
+    fun updateProfileFlags(transform: ControllerProfile.() -> ControllerProfile) {
+        _draftProfile.value = _draftProfile.value.copy().transform()
     }
 
     fun updateMotor(transform: MotorConfig.() -> MotorConfig) {

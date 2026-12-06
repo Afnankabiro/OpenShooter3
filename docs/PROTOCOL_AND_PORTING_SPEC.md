@@ -9,8 +9,9 @@ Derived from `Fantech Shooter III Setup 1.0.3.exe` (`resources/app.asar` -> `dis
 | Property | Value | Notes |
 |---|---|---|
 | Product Name | `Shooter III WGP13S` (`IG01BJC01`) | ProductType: `T7`, UDiskProductName: `IG01BJC01_Dv` |
-| Config Mode VID | `0x0284` (`644`) | |
-| Config Mode PID | `0x028C` (`652`) | |
+| XInput + Config Mode (v2.13) | `0x045E:0x028E` (`IF1`) | `IF0` is Xbox 360 XInput (`cls=255,sub=93,proto=1`); `IF1` (`cls=3`) exposes `UsagePage 0xFFF0` (`06 F0 FF`) with `0x0F`/`0x10`/`0x05`/`0x01` reports |
+| Config Mode VID / PID (Desktop) | `0x0284:0x028C` (`644:652`) | |
+| Android / Apple HID Modes | `0x2564:0x0578` / `0x05AC:0x033E` | Standard HID gamepad only (no `0xFFF0` config collection) |
 | Config HID Usage Page | `0xFFF0` (`65520`) | Used for all configuration/DFU HID commands |
 | Gamepad HID Usage Page | `0xFF00` (`65280`) | Used for live gamepad input reports |
 | Dongle | `JTD_6953_DG` | Dongle DFU check also references VID/PID `0x2563:0x0575` (`9571:1397`) and `0x0283:0x0001` (`643:1`) |
@@ -66,22 +67,23 @@ Responses begin with **`0x10` (16)**, with command type at `byte[4]`:
 
 ---
 
-## 3. Profile Binary Layout (`1117` bytes)
+## 3. Profile Binary Layout (`1117` bytes, verified on WGP13S v2.13)
 
-Every profile is `1117` bytes (`EveryPacketLength`), serialized sequentially in `main.js`:
+Every profile is `1117` bytes (`EveryPacketLength`), serialized sequentially in `ot.fromModel` / `ot.fromBytes` (`main.js`):
 
 | Offset | Length | Section | Details |
 |---|---|---|---|
-| `0` | `32` | `ProfileName` | UTF-8 string, zero-padded |
-| `32` | `2` | `Dplsrs` | Reserved / 2 bytes |
-| `34` | `6` | `Motor` | `b[1]`=LeftVib, `b[2]`=RightVib, `b[4]`=SideLeftVib, `b[5]`=SideRightVib |
-| `40` | `5` | `Audio` | `b[0]`=Enabled, `b[1]`=Volume, `b[2]`=Mixe, `b[3]`=MicMute, `b[4]`=MicSens |
-| `45` | `13` | `Sensor` | Flags, switch, sensitivity, curve points, axis reverse, quick key |
-| `58` | `0` | `Reserve` | 0 bytes for `T7` (`Shooter III WGP13S`) |
-| `58` | `336` | `Buttons` (24 × 14 bytes) | Order: `Up, Under, Left, Right, L1, R1, L3, R3, FL1, FL2, FR1, FR2, L2, R2, CRO, CIR, SQU, TRI, LeftPedal, RightPedal, PS, Sel, Sta, Camera` |
-| `394` | `32` | `Sticks` (2 × 16 bytes) | `LeftStick` (16B) at `394`, `RightStick` (16B) at `410` |
-| `426` | `5` | `Wheel` | `b[2]`=Range, `b[3]`=Deadzone+4, `b[4]`=Sensitive+4 |
-| `431`..`1116` | `686` | Padding/Reserved | Zero-filled to 1117 bytes |
+| `0` | `32` | `ProfileName` | UTF-8 string, zero-padded (`"Profile 1"`) |
+| `32` | `2` | `Dplsrs` | `b[0]`: `!RaiseWakeUp`, `b[1]`: `ReportRate` bits |
+| `34` | `2` | `Motor` | `b[0]`=LeftVib, `b[1]`=RightVib (discrete `{0, 40, 70, 100}`) |
+| `36` | `5` | `Audio` | 5 bytes |
+| `41` | `10` | `Sensor` | Motion / gyro config (`b[3]`=ResponseLevel, `b[5..8]`=curve) |
+| `51` | `7` | `Reserve` | `b[0..1]`=SwapDPadAndLS, `b[2]`=QuickTrigL, `b[3]`=QuickTrigR, `b[4]`=DPadDiagLock, `b[5]`=ABXYSwitch, `b[6]`=StandbyTime |
+| `58` | `64` | `Standard Buttons` (16 × 4B) | `Up, Down, Left, Right, L1, R1, L3, R3, CRO, CIR, SQU, TRI, PS, Sel, Sta, Camera` (`b[1]` bit2=mapEn, `b[3]`=keycode) |
+| `122` | `250` | `Paddles` (2 × 125B) | `FL1` (`L4`) at `122`, `FR1` (`R4`) at `247` (4B mapping + 121B macro payload) |
+| `372` | `22` | `Triggers` (2 × 11B) | `L2` at `372`, `R2` at `383` (`b[3]`=centerDz, `b[4]`=edgeDz, `b[5]`=keycode) |
+| `394` | `32` | `Sticks` (2 × 16B) | `LeftStick` at `394`, `RightStick` at `410` (`b[2]`=centerDz, `b[10]`=edgeDz \| `0x80` rawDz) |
+| `426` | `691` | `RGB` + Trailing Flags | `ConfigIndex` (1B) + 4×172B animations + 2B (`AudioReactiveMode`, `ConfigIndex`) |
 
 *(Note: Total serialized size in `fromModel` is padded/sliced to 1117 bytes; `DeviceInfo` starts immediately after at offset `1117` (`0x045D`) with 1-byte `currentProfileIndex` + 6-byte `deviceId`.)*
 

@@ -70,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.openshooter3.protocol.ControllerProfile
 import io.github.openshooter3.protocol.GamepadButton
+import io.github.openshooter3.protocol.MotorConfig
 import io.github.openshooter3.usb.ConnectionState
 import kotlin.math.roundToInt
 
@@ -393,23 +394,21 @@ private fun SticksAndMotorsScreen(vm: ControllerViewModel, draft: ControllerProf
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Left Stick", style = MaterialTheme.typography.titleMedium)
-                Text("Deadzone: ${draft.leftStick.deadzone}%")
+                Text("Center Deadzone: ${draft.leftStick.centerDeadzone}%")
                 Slider(
-                    value = draft.leftStick.deadzone.toFloat(),
-                    onValueChange = { v -> vm.updateLeftStick { copy(deadzone = v.roundToInt()) } },
+                    value = draft.leftStick.centerDeadzone.toFloat(),
+                    onValueChange = { v -> vm.updateLeftStick { copy(centerDeadzone = v.roundToInt().coerceAtMost(edgeDeadzone)) } },
                     valueRange = 0f..50f
                 )
+                Text("Outer Deadzone: ${draft.leftStick.edgeDeadzone}%")
+                Slider(
+                    value = draft.leftStick.edgeDeadzone.toFloat(),
+                    onValueChange = { v -> vm.updateLeftStick { copy(edgeDeadzone = v.roundToInt().coerceAtLeast(centerDeadzone)) } },
+                    valueRange = 50f..100f
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Swap Left & Right Sticks")
-                    Switch(checked = draft.leftStick.swapSticks, onCheckedChange = { v -> vm.updateLeftStick { copy(swapSticks = v) } })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Invert Horizontal")
-                    Switch(checked = draft.leftStick.horizontalReverse, onCheckedChange = { v -> vm.updateLeftStick { copy(horizontalReverse = v) } })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Invert Vertical")
-                    Switch(checked = draft.leftStick.verticalReverse, onCheckedChange = { v -> vm.updateLeftStick { copy(verticalReverse = v) } })
+                    Text("Raw Deadzone")
+                    Switch(checked = draft.leftStick.rawDeadzone, onCheckedChange = { v -> vm.updateLeftStick { copy(rawDeadzone = v) } })
                 }
             }
         }
@@ -417,38 +416,105 @@ private fun SticksAndMotorsScreen(vm: ControllerViewModel, draft: ControllerProf
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Right Stick", style = MaterialTheme.typography.titleMedium)
-                Text("Deadzone: ${draft.rightStick.deadzone}%")
+                Text("Center Deadzone: ${draft.rightStick.centerDeadzone}%")
                 Slider(
-                    value = draft.rightStick.deadzone.toFloat(),
-                    onValueChange = { v -> vm.updateRightStick { copy(deadzone = v.roundToInt()) } },
+                    value = draft.rightStick.centerDeadzone.toFloat(),
+                    onValueChange = { v -> vm.updateRightStick { copy(centerDeadzone = v.roundToInt().coerceAtMost(edgeDeadzone)) } },
                     valueRange = 0f..50f
                 )
+                Text("Outer Deadzone: ${draft.rightStick.edgeDeadzone}%")
+                Slider(
+                    value = draft.rightStick.edgeDeadzone.toFloat(),
+                    onValueChange = { v -> vm.updateRightStick { copy(edgeDeadzone = v.roundToInt().coerceAtLeast(centerDeadzone)) } },
+                    valueRange = 50f..100f
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Invert Horizontal")
-                    Switch(checked = draft.rightStick.horizontalReverse, onCheckedChange = { v -> vm.updateRightStick { copy(horizontalReverse = v) } })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Invert Vertical")
-                    Switch(checked = draft.rightStick.verticalReverse, onCheckedChange = { v -> vm.updateRightStick { copy(verticalReverse = v) } })
+                    Text("Raw Deadzone")
+                    Switch(checked = draft.rightStick.rawDeadzone, onCheckedChange = { v -> vm.updateRightStick { copy(rawDeadzone = v) } })
                 }
             }
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Triggers (LT / RT)", style = MaterialTheme.typography.titleMedium)
+                Text("LT Range: ${draft.triggers.leftCenterDeadzone}% – ${draft.triggers.leftEdgeDeadzone}%")
+                Slider(
+                    value = draft.triggers.leftCenterDeadzone.toFloat(),
+                    onValueChange = { v -> vm.updateTriggers { copy(leftCenterDeadzone = v.roundToInt().coerceAtMost(leftEdgeDeadzone - 1)) } },
+                    valueRange = 0f..50f
+                )
+                Slider(
+                    value = draft.triggers.leftEdgeDeadzone.toFloat(),
+                    onValueChange = { v -> vm.updateTriggers { copy(leftEdgeDeadzone = v.roundToInt().coerceAtLeast(leftCenterDeadzone + 1)) } },
+                    valueRange = 50f..100f
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("LT Quick Trigger (Hair Trigger)")
+                    Switch(checked = draft.triggers.leftQuickTrigger, onCheckedChange = { v -> vm.updateTriggers { copy(leftQuickTrigger = v) } })
+                }
+
+                Text("RT Range: ${draft.triggers.rightCenterDeadzone}% – ${draft.triggers.rightEdgeDeadzone}%")
+                Slider(
+                    value = draft.triggers.rightCenterDeadzone.toFloat(),
+                    onValueChange = { v -> vm.updateTriggers { copy(rightCenterDeadzone = v.roundToInt().coerceAtMost(rightEdgeDeadzone - 1)) } },
+                    valueRange = 0f..50f
+                )
+                Slider(
+                    value = draft.triggers.rightEdgeDeadzone.toFloat(),
+                    onValueChange = { v -> vm.updateTriggers { copy(rightEdgeDeadzone = v.roundToInt().coerceAtLeast(rightCenterDeadzone + 1)) } },
+                    valueRange = 50f..100f
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("RT Quick Trigger (Hair Trigger)")
+                    Switch(checked = draft.triggers.rightQuickTrigger, onCheckedChange = { v -> vm.updateTriggers { copy(rightQuickTrigger = v) } })
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Layout & D-Pad", style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Swap D-Pad & Left Stick")
+                    Switch(checked = draft.swapDpadAndLeftStick, onCheckedChange = { v -> vm.updateProfileFlags { copy(swapDpadAndLeftStick = v) } })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("D-Pad Diagonal Lock (4-Way)")
+                    Switch(checked = draft.dpadDiagonalLock, onCheckedChange = { v -> vm.updateProfileFlags { copy(dpadDiagonalLock = v) } })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Swap A/B & X/Y (Switch Layout)")
+                    Switch(checked = draft.abxySwitch, onCheckedChange = { v -> vm.updateProfileFlags { copy(abxySwitch = v) } })
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Vibration Motors", style = MaterialTheme.typography.titleMedium)
                 Text("Left Motor: ${draft.motor.leftVibration}%")
-                Slider(
-                    value = draft.motor.leftVibration.toFloat(),
-                    onValueChange = { v -> vm.updateMotor { copy(leftVibration = v.roundToInt()) } },
-                    valueRange = 0f..100f
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MotorConfig.LEVELS.forEach { lvl ->
+                        FilterChip(
+                            selected = draft.motor.leftVibration == lvl,
+                            onClick = { vm.updateMotor { copy(leftVibration = lvl) } },
+                            label = { Text("$lvl%") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
                 Text("Right Motor: ${draft.motor.rightVibration}%")
-                Slider(
-                    value = draft.motor.rightVibration.toFloat(),
-                    onValueChange = { v -> vm.updateMotor { copy(rightVibration = v.roundToInt()) } },
-                    valueRange = 0f..100f
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MotorConfig.LEVELS.forEach { lvl ->
+                        FilterChip(
+                            selected = draft.motor.rightVibration == lvl,
+                            onClick = { vm.updateMotor { copy(rightVibration = lvl) } },
+                            label = { Text("$lvl%") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { vm.testRumble() }, modifier = Modifier.weight(1f)) { Text("Test Rumble") }
                     OutlinedButton(onClick = { vm.stopRumble() }, modifier = Modifier.weight(1f)) { Text("Stop") }
@@ -457,7 +523,7 @@ private fun SticksAndMotorsScreen(vm: ControllerViewModel, draft: ControllerProf
         }
 
         Button(onClick = { vm.saveDraftToController() }, modifier = Modifier.fillMaxWidth()) {
-            Text("Save Sticks & Motors to Controller")
+            Text("Save Sticks, Triggers & Motors to Controller")
         }
         Spacer(Modifier.height(12.dp))
     }

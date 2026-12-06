@@ -293,6 +293,7 @@ class UsbControllerManager(private val context: Context) {
             .map { device.getInterface(it) }
             .filter { it.interfaceClass == UsbConstants.USB_CLASS_HID }
 
+        var detectedFff0Config = false
         for (iface in hidInterfaces) {
             if (!conn.claimInterface(iface, true)) continue
             claimedInterfaces += iface
@@ -303,7 +304,18 @@ class UsbControllerManager(private val context: Context) {
                 if (ep.direction == UsbConstants.USB_DIR_IN) inEp = ep
                 if (ep.direction == UsbConstants.USB_DIR_OUT) outEp = ep
             }
-            if (configInterface == null && outEp != null) {
+
+            // Inspect HID Report Descriptor for vendor Usage Page 0xFFF0 (06 F0 FF)
+            val descBuf = ByteArray(1024)
+            val descLen = conn.controlTransfer(0x81, 0x06, 0x2200, iface.id, descBuf, descBuf.size, 300)
+            val hasVendorConfigPage = descLen > 3 && (0 until descLen - 2).any { idx ->
+                descBuf[idx] == 0x06.toByte() &&
+                    descBuf[idx + 1] == 0xF0.toByte() &&
+                    descBuf[idx + 2] == 0xFF.toByte()
+            }
+
+            if (hasVendorConfigPage || (configInterface == null && outEp != null)) {
+                if (hasVendorConfigPage) detectedFff0Config = true
                 configInterface = iface
                 configInEp = inEp
                 configOutEp = outEp
@@ -322,12 +334,12 @@ class UsbControllerManager(private val context: Context) {
             }
         }
 
-        if (!isConfigVidPid) {
+        if (!isConfigVidPid && !detectedFff0Config) {
             updateState {
                 copy(
                     connectionState = ConnectionState.CONNECTED_GAMEPAD_OTHER_MODE,
                     deviceName = "${runCatching { device.productName }.getOrNull() ?: "Gamepad"} (0x%04X:0x%04X)".format(device.vendorId, device.productId),
-                    statusLog = "Connected in Gamepad/HID mode (0x%04X:0x%04X). Tap 'Probe HID' below to inspect.".format(device.vendorId, device.productId)
+                    statusLog = "Connected in Gamepad/HID mode (0x%04X:0x%04X). Switch to XInput mode (0x045E:0x028E) for full config, or tap Probe HID.".format(device.vendorId, device.productId)
                 )
             }
             refreshDeviceLists()
@@ -337,8 +349,8 @@ class UsbControllerManager(private val context: Context) {
         updateState {
             copy(
                 connectionState = ConnectionState.CONNECTED_CONFIG,
-                deviceName = device.productName ?: "Shooter III WGP13S",
-                statusLog = "Connected (0x0284:0x028C) — reading controller..."
+                deviceName = "${runCatching { device.productName }.getOrNull() ?: "Shooter III WGP13S"} (0x%04X:0x%04X)".format(device.vendorId, device.productId),
+                statusLog = "Connected (UsagePage 0xFFF0) — reading controller..."
             )
         }
         refreshDeviceLists()
@@ -599,10 +611,13 @@ class UsbControllerManager(private val context: Context) {
                         }
                     }
 
-                    // Probe safe read-only commands on all HID interfaces
-                    val hidIfs = (0 until target.interfaceCount).map { target.getInterface(it) }
-                        .filter { it.interfaceClass == UsbConstants.USB_CLASS_HID }
-                    for (hidIf in hidIfs) {
+                    if (_state.value.connectionState == ConnectionState.CONNECTED_CONFIG) {
+                        sb.appendLine("  Active Config Session: FW=${_state.value.firmwareVersion}, Profile=${_state.value.activeProfileIndex} (${_state.value.profile.profileName})")
+                    } else {
+                        // Probe safe read-only commands on all HID interfaces
+                        val hidIfs = (0 until target.interfaceCount).map { target.getInterface(it) }
+                            .filter { it.interfaceClass == UsbConstants.USB_CLASS_HID }
+                        for (hidIf in hidIfs) {
                         var inEp: UsbEndpoint? = null
                         var outEp: UsbEndpoint? = null
                         for (e in 0 until hidIf.endpointCount) {
@@ -650,6 +665,7 @@ class UsbControllerManager(private val context: Context) {
                             if (reply10 != "none") sb.appendLine("      RX10: $reply10")
                             if (otherReply != "none") sb.appendLine("      OTHER: $otherReply")
                         }
+                    }
                     }
 
                     if (conn !== connection) {

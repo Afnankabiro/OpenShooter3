@@ -103,8 +103,15 @@ object HidCommands {
     fun heartbeat(testMode: Boolean = false): ByteArray =
         paddedReport(0x0F, 0x54, 0x34, 0x4B, if (testMode) 1 else 0) // "T4K"
 
-    fun vibration(left: Int, right: Int): ByteArray =
-        paddedReport(0x05, 0x01, 0x00, 0x00, right.coerceIn(0, 255), left.coerceIn(0, 255))
+    fun vibration(left: Int, right: Int): ByteArray {
+        // HID ReportDesc defines Report ID 0x05 as 31 data bytes + 1 ID byte = 32 bytes
+        val buf = ByteArray(32)
+        buf[0] = 0x05
+        buf[1] = 0x01
+        buf[4] = right.coerceIn(0, 255).toByte()
+        buf[5] = left.coerceIn(0, 255).toByte()
+        return buf
+    }
 
     fun setCalibrationState(state: Int): ByteArray =
         paddedReport(0x0F, 0x00, 0x00, 0x3C, 0xFD, state)

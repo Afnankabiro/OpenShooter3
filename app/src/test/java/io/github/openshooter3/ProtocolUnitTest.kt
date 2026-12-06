@@ -11,6 +11,7 @@ import io.github.openshooter3.protocol.HidResponse
 import io.github.openshooter3.protocol.MotorConfig
 import io.github.openshooter3.protocol.ProfileCodec
 import io.github.openshooter3.protocol.StickConfig
+import io.github.openshooter3.protocol.TriggerConfig
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -19,32 +20,62 @@ import org.junit.Test
 
 class ProtocolUnitTest {
     @Test
-    fun profileCodecRoundTripIsExact1117Bytes() {
+    fun profileCodecRoundTripMatchesExact1117ByteOtLayout() {
+        val seedBytes = ByteArray(HidConstants.PROFILE_LENGTH)
+        seedBytes[500] = 0x5A // Verify untouched RGB/macro bytes are preserved
+
         val original = ControllerProfile(
             profileName = "FPS Preset",
-            motor = MotorConfig(leftVibration = 80, rightVibration = 40),
-            leftStick = StickConfig(deadzone = 8, horizontalReverse = true, swapSticks = true),
-            rightStick = StickConfig(deadzone = 12, verticalReverse = true),
+            motor = MotorConfig(leftVibration = 70, rightVibration = 40),
+            leftStick = StickConfig(centerDeadzone = 8, edgeDeadzone = 95, rawDeadzone = true),
+            rightStick = StickConfig(centerDeadzone = 12, edgeDeadzone = 100, rawDeadzone = false),
+            triggers = TriggerConfig(
+                leftCenterDeadzone = 5,
+                leftEdgeDeadzone = 90,
+                rightCenterDeadzone = 0,
+                rightEdgeDeadzone = 80,
+                leftQuickTrigger = true,
+                rightQuickTrigger = false
+            ),
+            swapDpadAndLeftStick = true,
+            dpadDiagonalLock = true,
+            abxySwitch = false,
             keyMappings = ControllerProfile.defaultMappings().toMutableMap().apply {
                 this[GamepadButton.FL1] = GamepadButton.CRO
                 this[GamepadButton.FR1] = GamepadButton.CIR
-            }
+                this[GamepadButton.L2] = GamepadButton.L1
+            },
+            rawBytes = seedBytes
         )
 
         val encoded = ProfileCodec.encode(original)
         assertEquals(HidConstants.PROFILE_LENGTH, encoded.size)
+        // Verify hardware-observed offsets
+        assertEquals(70, encoded[34].toInt() and 0xFF)
+        assertEquals(40, encoded[35].toInt() and 0xFF)
+        assertEquals(GamepadButton.CRO.code, encoded[122 + 3].toInt() and 0xFF) // FL1 at 122
+        assertEquals(GamepadButton.CIR.code, encoded[247 + 3].toInt() and 0xFF) // FR1 at 247
+        assertEquals(GamepadButton.L1.code, encoded[372 + 5].toInt() and 0xFF)  // L2 at 372
+        assertEquals(8, encoded[394 + 2].toInt() and 0xFF)                      // LS center at 394
+        assertEquals(0x80 or 95, encoded[394 + 10].toInt() and 0xFF)            // LS raw+edge
+        assertEquals(0x5A, encoded[500].toInt() and 0xFF)                       // Preserved RGB byte
 
         val decoded = ProfileCodec.decode(encoded)
         assertEquals("FPS Preset", decoded.profileName)
-        assertEquals(80, decoded.motor.leftVibration)
+        assertEquals(70, decoded.motor.leftVibration)
         assertEquals(40, decoded.motor.rightVibration)
-        assertEquals(8, decoded.leftStick.deadzone)
-        assertTrue(decoded.leftStick.horizontalReverse)
-        assertTrue(decoded.leftStick.swapSticks)
-        assertEquals(12, decoded.rightStick.deadzone)
-        assertTrue(decoded.rightStick.verticalReverse)
+        assertEquals(8, decoded.leftStick.centerDeadzone)
+        assertEquals(95, decoded.leftStick.edgeDeadzone)
+        assertTrue(decoded.leftStick.rawDeadzone)
+        assertEquals(12, decoded.rightStick.centerDeadzone)
+        assertEquals(5, decoded.triggers.leftCenterDeadzone)
+        assertEquals(90, decoded.triggers.leftEdgeDeadzone)
+        assertTrue(decoded.triggers.leftQuickTrigger)
+        assertTrue(decoded.swapDpadAndLeftStick)
+        assertTrue(decoded.dpadDiagonalLock)
         assertEquals(GamepadButton.CRO, decoded.keyMappings[GamepadButton.FL1])
         assertEquals(GamepadButton.CIR, decoded.keyMappings[GamepadButton.FR1])
+        assertEquals(GamepadButton.L1, decoded.keyMappings[GamepadButton.L2])
     }
 
     @Test
@@ -53,6 +84,34 @@ class ProtocolUnitTest {
         assertEquals(21, chunks.size)
         val totalLen = chunks.sumOf { it[8].toInt() and 0xFF }
         assertEquals(HidConstants.PROFILE_LENGTH, totalLen)
+    }
+
+    @Test
+    fun hidResponseParsesLiveFirmwareVersionAndDeviceInfo() {
+        val fwPkt = ByteArray(64)
+        fwPkt[0] = 0x10
+        fwPkt[3] = 0x3C
+        fwPkt[4] = 0x08
+        fwPkt[5] = '0'.code.toByte()
+        fwPkt[7] = '2'.code.toByte()
+        fwPkt[9] = '1'.code.toByte()
+        fwPkt[11] = '3'.code.toByte()
+        val fw = HidResponse.parse(fwPkt) as HidResponse.FirmwareVersion
+        assertEquals("2.1.3", fw.version)
+
+        val infoPkt = ByteArray(64)
+        infoPkt[0] = 0x10
+        infoPkt[3] = 0x3C
+        infoPkt[4] = 0x05
+        infoPkt[5] = 0x01
+        infoPkt[6] = 0x04
+        infoPkt[7] = 0x5D
+        infoPkt[8] = 0x07
+        infoPkt[9] = 0x01
+        "4e38b7".toByteArray().copyInto(infoPkt, 10)
+        val info = HidResponse.parse(infoPkt) as HidResponse.DeviceInfo
+        assertEquals(1, info.currentProfileIndex)
+        assertEquals("4e38b7", info.deviceId)
     }
 
     @Test
@@ -76,7 +135,6 @@ class ProtocolUnitTest {
         var reassembled: ByteArray? = null
         for (pkt in hidReports) {
             assertEquals(64, pkt.size)
-            // Simulate device response payload in the trailing 56 bytes
             val simResp = ByteArray(64)
             System.arraycopy(pkt, 8, simResp, 8, 56)
             reassembled = assembler.feedHidReport(simResp)
@@ -94,7 +152,7 @@ class ProtocolUnitTest {
         pkt[0] = HidConstants.REPORT_ID_IN
         pkt[4] = 254.toByte()
         pkt[5] = 1
-        pkt[6] = 0b00001101.toByte() // LT, LS, RS done
+        pkt[6] = 0b00001101.toByte()
         val resp = HidResponse.parse(pkt) as HidResponse.CalibrationStatus
         assertTrue(resp.ltDone)
         assertTrue(!resp.rtDone)
