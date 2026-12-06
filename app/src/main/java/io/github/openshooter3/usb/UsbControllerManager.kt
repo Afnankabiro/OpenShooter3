@@ -75,6 +75,7 @@ data class ControllerSessionState(
     val dfuProgress: Int? = null,
     val detectedUsbDevices: List<UsbDeviceSummary> = emptyList(),
     val detectedInputDevices: List<InputDeviceSummary> = emptyList(),
+    val diagnosticsLog: String = "",
     val statusLog: String = "Connect Shooter III via USB-OTG"
 )
 
@@ -325,8 +326,8 @@ class UsbControllerManager(private val context: Context) {
             updateState {
                 copy(
                     connectionState = ConnectionState.CONNECTED_GAMEPAD_OTHER_MODE,
-                    deviceName = "${device.productName ?: "Gamepad"} (0x%04X:0x%04X)".format(device.vendorId, device.productId),
-                    statusLog = "Connected in non-config mode (0x%04X:0x%04X). Hold Home+Capture (or Home) 3s wired to enter 0x0284:0x028C Config Mode.".format(device.vendorId, device.productId)
+                    deviceName = "${runCatching { device.productName }.getOrNull() ?: "Gamepad"} (0x%04X:0x%04X)".format(device.vendorId, device.productId),
+                    statusLog = "Connected in Gamepad/HID mode (0x%04X:0x%04X). Tap 'Probe HID' below to inspect.".format(device.vendorId, device.productId)
                 )
             }
             refreshDeviceLists()
@@ -550,6 +551,96 @@ class UsbControllerManager(private val context: Context) {
         scope.launch {
             sendHid(HidCommands.goToUDiskMode())
             updateState { copy(statusLog = "Sent UDisk DFU command (0xF2). Reconnect if re-enumerated.") }
+        }
+    }
+
+    fun probeDiagnostics() {
+        scope.launch {
+            val sb = StringBuilder()
+            val devices = usbManager.deviceList.values
+            if (devices.isEmpty()) {
+                sb.appendLine("No USB devices attached.")
+            }
+            val target = currentDevice ?: devices.firstOrNull()
+            if (target != null) {
+                val mfg = runCatching { target.manufacturerName }.getOrNull() ?: "?"
+                val prod = runCatching { target.productName }.getOrNull() ?: "?"
+                val ver = runCatching { target.version }.getOrNull() ?: "?"
+                val ser = runCatching { if (usbManager.hasPermission(target)) target.serialNumber else "(no perm)" }.getOrNull() ?: "?"
+                sb.appendLine("Device: $prod ($mfg) VID=0x%04X PID=0x%04X ver=$ver serial=$ser".format(target.vendorId, target.productId))
+                sb.appendLine("Class=${target.deviceClass}/${target.deviceSubclass}/${target.deviceProtocol} Interfaces=${target.interfaceCount}")
+
+                val conn = connection ?: if (usbManager.hasPermission(target)) usbManager.openDevice(target) else null
+                if (conn == null) {
+                    sb.appendLine("Cannot open USB device (permission=${usbManager.hasPermission(target)}).")
+                } else {
+                    for (i in 0 until target.interfaceCount) {
+                        val iface = target.getInterface(i)
+                        val claimed = conn.claimInterface(iface, true)
+                        sb.appendLine("  IF$i: class=${iface.interfaceClass} sub=${iface.interfaceSubclass} proto=${iface.interfaceProtocol} claimed=$claimed")
+                        for (e in 0 until iface.endpointCount) {
+                            val ep = iface.getEndpoint(e)
+                            val dir = if (ep.direction == UsbConstants.USB_DIR_IN) "IN" else "OUT"
+                            sb.appendLine("    EP$e: $dir addr=0x%02X type=${ep.type} maxPkt=${ep.maxPacketSize} interval=${ep.interval}".format(ep.address))
+                        }
+
+                        if (iface.interfaceClass == UsbConstants.USB_CLASS_HID) {
+                            val descBuf = ByteArray(512)
+                            val descLen = conn.controlTransfer(0x81, 0x06, 0x2200, iface.id, descBuf, descBuf.size, 500)
+                            if (descLen > 0) {
+                                val desc = descBuf.copyOf(descLen)
+                                sb.appendLine("    HID ReportDesc ($descLen B): ${desc.take(96).joinToString(" ") { "%02X".format(it) }}${if (descLen > 96) " ..." else ""}")
+                            } else {
+                                sb.appendLine("    HID ReportDesc failed (ret=$descLen)")
+                            }
+                        }
+                    }
+
+                    // Probe safe read-only commands on first available HID interface
+                    val hidIf = (0 until target.interfaceCount).map { target.getInterface(it) }
+                        .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_HID }
+                    if (hidIf != null) {
+                        var inEp: UsbEndpoint? = null
+                        var outEp: UsbEndpoint? = null
+                        for (e in 0 until hidIf.endpointCount) {
+                            val ep = hidIf.getEndpoint(e)
+                            if (ep.direction == UsbConstants.USB_DIR_IN) inEp = ep else outEp = ep
+                        }
+
+                        val probes = listOf(
+                            "ReadFW(0x07)" to HidCommands.readFirmwareVersion(),
+                            "EnterCfg(0x01)" to HidCommands.enterProfileConfig(),
+                            "ReadInfo(0x04)" to HidCommands.readDeviceInfo(1),
+                            "Heartbeat(T4K)" to HidCommands.heartbeat(false)
+                        )
+                        for ((label, pkt) in probes) {
+                            val outRes = if (outEp != null) {
+                                conn.bulkTransfer(outEp, pkt, pkt.size, 300)
+                            } else {
+                                conn.controlTransfer(0x21, 0x09, 0x020F, hidIf.id, pkt, pkt.size, 300)
+                            }
+                            var replyHex = "none"
+                            if (inEp != null) {
+                                val rBuf = ByteArray(maxOf(64, inEp.maxPacketSize))
+                                repeat(3) {
+                                    val rLen = conn.bulkTransfer(inEp, rBuf, rBuf.size, 120)
+                                    if (rLen > 0 && replyHex == "none") {
+                                        replyHex = rBuf.copyOf(rLen).joinToString(" ") { "%02X".format(it) }
+                                    }
+                                }
+                            }
+                            sb.appendLine("  Probe $label -> tx=$outRes, rx=$replyHex")
+                        }
+                    }
+
+                    if (conn !== connection) {
+                        conn.close()
+                    }
+                }
+            }
+
+            sb.appendLine("InputDevices: ${_state.value.detectedInputDevices.joinToString { "${it.name}(0x%04X:0x%04X)".format(it.vendorId, it.productId) }}")
+            updateState { copy(diagnosticsLog = sb.toString().trimEnd()) }
         }
     }
 

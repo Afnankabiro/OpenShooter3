@@ -62,7 +62,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.openshooter3.protocol.ControllerProfile
@@ -178,7 +181,7 @@ private fun DashboardScreen(
                 Text("State: $connState • FW: $fwVersion", style = MaterialTheme.typography.bodySmall)
                 if (connState == ConnectionState.CONNECTED_GAMEPAD_OTHER_MODE) {
                     Text(
-                        "Tip: Your controller is in standard Gamepad/XInput mode. To configure profiles or flash firmware, connect via USB-C cable and hold Home+Capture (or Home) for 3 seconds to switch to Software Mode (0x0284:0x028C).",
+                        "Controller is in standard HID/Gamepad mode rather than Software Mode (0x0284:0x028C). Tap 'Probe HID' below to inspect its USB descriptors and test whether it responds to config commands.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFFFD54F)
                     )
@@ -187,6 +190,7 @@ private fun DashboardScreen(
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
+            val clipboard = LocalClipboardManager.current
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -194,7 +198,10 @@ private fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("USB & Input Diagnostics", style = MaterialTheme.typography.titleSmall)
-                    TextButton(onClick = { vm.usbManager.scanAndConnect() }) { Text("Refresh") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { vm.usbManager.probeDiagnostics() }) { Text("Probe HID") }
+                        TextButton(onClick = { vm.usbManager.scanAndConnect() }) { Text("Refresh") }
+                    }
                 }
                 if (usbState.detectedUsbDevices.isEmpty()) {
                     Text("No USB-OTG devices visible to Android.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -222,6 +229,31 @@ private fun DashboardScreen(
                             "• ${inp.name} (0x%04X:0x%04X)".format(inp.vendorId, inp.productId),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (usbState.diagnosticsLog.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Probe Output:", style = MaterialTheme.typography.labelMedium)
+                        TextButton(onClick = { clipboard.setText(AnnotatedString(usbState.diagnosticsLog)) }) {
+                            Text("Copy Log")
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF0A0D12), RoundedCornerShape(8.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            usbState.diagnosticsLog,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color(0xFFB8E986)
                         )
                     }
                 }
