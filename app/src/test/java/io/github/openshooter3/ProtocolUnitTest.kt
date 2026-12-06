@@ -5,6 +5,7 @@ import io.github.openshooter3.dfu.HidDfuProtocol
 import io.github.openshooter3.dfu.JieLiCrypto
 import io.github.openshooter3.protocol.ControllerProfile
 import io.github.openshooter3.protocol.GamepadButton
+import io.github.openshooter3.protocol.GamepadInputState
 import io.github.openshooter3.protocol.HidCommands
 import io.github.openshooter3.protocol.HidConstants
 import io.github.openshooter3.protocol.HidResponse
@@ -198,5 +199,35 @@ class ProtocolUnitTest {
         assertTrue(!resp.rtDone)
         assertTrue(resp.lsDone)
         assertTrue(resp.rsDone)
+    }
+
+    @Test
+    fun hidInputReportParsesButtonsAndMotionImu() {
+        val pkt = ByteArray(64)
+        pkt[0] = 0x01
+        pkt[1] = 0x80.toByte()
+        pkt[2] = 0x7F
+        pkt[3] = 0x80.toByte()
+        pkt[4] = 0x7F
+        pkt[5] = 0x00 // D-Pad Up (hat=0)
+        pkt[6] = 0x01 // LB
+        pkt[7] = (0x01 or 0x02 or 0x08 or 0x10 or 0x20).toByte() // Home, Snap, L4, R4, Turbo
+        pkt[8] = 200.toByte()
+        pkt[12] = 0x14
+        pkt[13] = 0x00 // gyroX = +20
+        pkt[14] = 0xEB.toByte()
+        pkt[15] = 0xFF.toByte() // gyroY = -21
+
+        val state = GamepadInputState.parseHidReport(pkt)!!
+        assertTrue("Up" in state.buttons)
+        assertTrue("LB" in state.buttons)
+        assertTrue("Home" in state.buttons)
+        assertTrue("Snap" in state.buttons)
+        assertTrue("L4" in state.buttons)
+        assertTrue("R4" in state.buttons)
+        assertTrue("Turbo" in state.buttons)
+        assertEquals(200, state.leftTrigger)
+        assertEquals(20, state.gyroX)
+        assertEquals(-21, state.gyroY)
     }
 }

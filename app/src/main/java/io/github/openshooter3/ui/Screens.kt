@@ -54,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -107,6 +108,10 @@ fun OpenShooter3App(vm: ControllerViewModel) {
         vm.syncDraftFromController()
     }
 
+    LaunchedEffect(selectedTab) {
+        vm.usbManager.setTestMode(selectedTab == 3 || selectedTab == 4)
+    }
+
     val tabs = listOf(
         NavTab("Home", Icons.Default.Home),
         NavTab("Mapping", Icons.Default.Gamepad),
@@ -116,12 +121,17 @@ fun OpenShooter3App(vm: ControllerViewModel) {
         NavTab("Firmware", Icons.Default.SystemUpdate)
     )
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(FantechColors.BgCanvas)
-            .systemBarsPadding()
+    Surface(
+        color = FantechColors.BgCanvas,
+        contentColor = FantechColors.TextPrimary,
+        modifier = Modifier.fillMaxSize()
     ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(FantechColors.BgCanvas)
+                .systemBarsPadding()
+        ) {
         val isWide = maxWidth >= 640.dp
 
         if (isWide) {
@@ -198,6 +208,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                 }
             }
         }
+        }
     }
 }
 
@@ -230,8 +241,8 @@ private fun SidebarNavigation(
                     .background(FantechColors.Red, RoundedCornerShape(3.dp))
             )
             Column {
-                Text("OPENSHOOTER3", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
-                Text("WGP13S Companion", style = MaterialTheme.typography.labelSmall, color = FantechColors.TextMuted)
+                Text("OPENSHOOTER3", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Text("WGP13S Companion", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD0D3DC))
             }
         }
 
@@ -333,12 +344,13 @@ private fun DesktopHeaderBar(usbState: ControllerSessionState, onSave: () -> Uni
                 Text(
                     "${usbState.deviceName}  •  FW ${usbState.firmwareVersion}",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
                 )
                 Text(
                     usbState.statusLog,
                     style = MaterialTheme.typography.labelSmall,
-                    color = FantechColors.TextMuted,
+                    color = Color(0xFFD0D3DC),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -378,7 +390,7 @@ private fun TabContent(
         0 -> DashboardScreen(vm, usbState, draft)
         1 -> MappingScreen(vm, draft)
         2 -> SticksAndMotorsScreen(vm, draft)
-        3 -> MotionScreen(vm, draft)
+        3 -> MotionScreen(vm, draft, usbState.inputState)
         4 -> TesterScreen(usbState.inputState, androidInput)
         5 -> FirmwareScreen(vm)
     }
@@ -813,7 +825,7 @@ private fun SticksAndMotorsScreen(vm: ControllerViewModel, draft: ControllerProf
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile) {
+private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile, inputState: GamepadInputState) {
     val m = draft.motion
     var btnExpanded by remember { mutableStateOf(false) }
 
@@ -827,6 +839,12 @@ private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Spacer(Modifier.height(4.dp))
+        PanelCard {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Live Motion Sensor Visualizer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                MotionSensorVisualizer(inputState = inputState)
+            }
+        }
         PanelCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Gyroscope Activation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -985,6 +1003,65 @@ private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile) {
 }
 
 @Composable
+private fun MotionSensorVisualizer(inputState: GamepadInputState) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Tilt / Gyroscope Attitude Circle
+        val tiltX = (inputState.accelX / 8192f).coerceIn(-1f, 1f)
+        val tiltY = (inputState.accelY / 8192f).coerceIn(-1f, 1f)
+        val gyroDx = (inputState.gyroY / 4000f).coerceIn(-1f, 1f)
+        val gyroDy = (inputState.gyroX / 4000f).coerceIn(-1f, 1f)
+
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(
+                modifier = Modifier
+                    .size(130.dp)
+                    .background(FantechColors.BgCanvas, CircleShape)
+                    .border(1.5.dp, FantechColors.Border, CircleShape)
+            ) {
+                val r = size.minDimension / 2f
+                val center = Offset(r, r)
+                drawCircle(Color(0xFF2C2E35), r * 0.65f, center, style = Stroke(2f))
+                drawLine(Color(0xFF2C2E35), Offset(0f, r), Offset(size.width, r), strokeWidth = 2f)
+                drawLine(Color(0xFF2C2E35), Offset(r, 0f), Offset(r, size.height), strokeWidth = 2f)
+
+                // Tilt bubble (cyan)
+                val accelPos = Offset(center.x + tiltX * (r * 0.72f), center.y + tiltY * (r * 0.72f))
+                drawCircle(Color(0xFF40C4FF), 11f, accelPos)
+
+                // Gyro velocity vector (red)
+                val gyroPos = Offset(center.x + gyroDx * (r * 0.8f), center.y + gyroDy * (r * 0.8f))
+                drawLine(FantechColors.Red, center, gyroPos, strokeWidth = 5f)
+                drawCircle(FantechColors.Red, 8f, gyroPos)
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Gyro X: ${inputState.gyroX}   Y: ${inputState.gyroY}   Z: ${inputState.gyroZ}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            LinearProgressIndicator(
+                progress = { ((inputState.gyroX / 8000f) + 0.5f).coerceIn(0f, 1f) },
+                color = FantechColors.Red,
+                modifier = Modifier.fillMaxWidth()
+            )
+            LinearProgressIndicator(
+                progress = { ((inputState.gyroY / 8000f) + 0.5f).coerceIn(0f, 1f) },
+                color = FantechColors.Red,
+                modifier = Modifier.fillMaxWidth()
+            )
+            LinearProgressIndicator(
+                progress = { ((inputState.gyroZ / 8000f) + 0.5f).coerceIn(0f, 1f) },
+                color = FantechColors.Red,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text("Accel X: ${inputState.accelX}   Y: ${inputState.accelY}   Z: ${inputState.accelZ}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = Color(0xFF40C4FF))
+        }
+    }
+}
+
+@Composable
 private fun MotionCurvePreview(m: MotionConfig) {
     Canvas(
         modifier = Modifier
@@ -1040,7 +1117,17 @@ private fun TesterScreen(
     val lt = maxOf(hidState.leftTrigger, androidState.leftTrigger)
     val rt = maxOf(hidState.rightTrigger, androidState.rightTrigger)
 
-    val merged = GamepadInputState(lx, ly, rx, ry, lt, rt, hidState.dpadHat, activeButtons)
+    val merged = GamepadInputState(
+        leftStickX = lx,
+        leftStickY = ly,
+        rightStickX = rx,
+        rightStickY = ry,
+        leftTrigger = lt,
+        rightTrigger = rt,
+        dpadHat = hidState.dpadHat,
+        buttons = activeButtons,
+        rawStatusHex = hidState.rawStatusHex
+    )
 
     Column(
         modifier = Modifier
@@ -1049,7 +1136,7 @@ private fun TesterScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Spacer(Modifier.height(4.dp))
-        Text("Live Controller Tester", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Live Controller Tester", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
 
         PanelCard {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
@@ -1067,7 +1154,7 @@ private fun TesterScreen(
 
         PanelCard {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Triggers (LT: $lt / 255, RT: $rt / 255)")
+                Text("Triggers (LT: $lt / 255, RT: $rt / 255)", color = Color.White)
                 LinearProgressIndicator(progress = { lt / 255f }, color = FantechColors.Red, modifier = Modifier.fillMaxWidth())
                 LinearProgressIndicator(progress = { rt / 255f }, color = FantechColors.Red, modifier = Modifier.fillMaxWidth())
             }
@@ -1075,7 +1162,7 @@ private fun TesterScreen(
 
         PanelCard {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Active Buttons", style = MaterialTheme.typography.titleSmall)
+                Text("Active Buttons", style = MaterialTheme.typography.titleSmall, color = Color.White)
                 if (activeButtons.isEmpty()) {
                     Text("Press any button on the controller...", color = FantechColors.TextMuted)
                 } else {
@@ -1091,6 +1178,14 @@ private fun TesterScreen(
                         }
                     }
                 }
+                if (hidState.rawStatusHex.isNotEmpty()) {
+                    Text(
+                        "HID Raw[5..11]: ${hidState.rawStatusHex}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = FantechColors.TextMuted
+                    )
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -1105,75 +1200,114 @@ private fun GamepadDiagramCanvas(
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(170.dp)
+            .height(230.dp)
     ) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val bodyW = minOf(size.width * 0.78f, 340f)
-        val bodyH = 120f
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h * 0.50f
+        val bodyW = minOf(w * 0.88f, h * 1.75f)
+        val bodyH = bodyW * 0.44f
+        val u = bodyW / 340f // Responsive scale unit
 
-        // Clean-room controller silhouette
+        fun active(vararg names: String): Boolean = names.any { it in highlightedButtons }
+        fun btnColor(base: Color = Color(0xFF434652), vararg names: String): Color =
+            if (active(*names)) FantechColors.Red else base
+
+        // Left & Right ergonomic grips
         drawRoundRect(
-            color = Color(0xFF2D2F36),
+            color = Color(0xFF25272E),
+            topLeft = Offset(cx - bodyW * 0.48f, cy - bodyH * 0.10f),
+            size = Size(bodyW * 0.24f, bodyH * 0.78f),
+            cornerRadius = CornerRadius(32f * u, 32f * u)
+        )
+        drawRoundRect(
+            color = Color(0xFF25272E),
+            topLeft = Offset(cx + bodyW * 0.24f, cy - bodyH * 0.10f),
+            size = Size(bodyW * 0.24f, bodyH * 0.78f),
+            cornerRadius = CornerRadius(32f * u, 32f * u)
+        )
+
+        // Triggers LT / RT above body
+        val ltFill = ((inputState?.leftTrigger ?: 0) / 255f).coerceIn(0f, 1f)
+        val rtFill = ((inputState?.rightTrigger ?: 0) / 255f).coerceIn(0f, 1f)
+        drawRoundRect(Color(0xFF1A1C21), Offset(cx - bodyW * 0.38f, cy - bodyH * 0.72f), Size(44f * u, 16f * u), CornerRadius(6f * u, 6f * u))
+        if (ltFill > 0.05f || active("LT")) {
+            drawRoundRect(FantechColors.Red, Offset(cx - bodyW * 0.38f, cy - bodyH * 0.72f), Size(44f * u * maxOf(ltFill, if (active("LT")) 1f else 0f), 16f * u), CornerRadius(6f * u, 6f * u))
+        }
+        drawRoundRect(Color(0xFF1A1C21), Offset(cx + bodyW * 0.38f - 44f * u, cy - bodyH * 0.72f), Size(44f * u, 16f * u), CornerRadius(6f * u, 6f * u))
+        if (rtFill > 0.05f || active("RT")) {
+            drawRoundRect(FantechColors.Red, Offset(cx + bodyW * 0.38f - 44f * u, cy - bodyH * 0.72f), Size(44f * u * maxOf(rtFill, if (active("RT")) 1f else 0f), 16f * u), CornerRadius(6f * u, 6f * u))
+        }
+
+        // Bumpers LB / RB
+        drawRoundRect(btnColor(names = arrayOf("LB")), Offset(cx - bodyW * 0.40f, cy - bodyH * 0.55f), Size(56f * u, 14f * u), CornerRadius(7f * u, 7f * u))
+        drawRoundRect(btnColor(names = arrayOf("RB")), Offset(cx + bodyW * 0.40f - 56f * u, cy - bodyH * 0.55f), Size(56f * u, 14f * u), CornerRadius(7f * u, 7f * u))
+
+        // Main controller body
+        drawRoundRect(
+            color = Color(0xFF2D2F37),
             topLeft = Offset(cx - bodyW / 2f, cy - bodyH / 2f),
             size = Size(bodyW, bodyH),
-            cornerRadius = CornerRadius(44f, 44f)
+            cornerRadius = CornerRadius(44f * u, 44f * u)
         )
         drawRoundRect(
             color = FantechColors.Border,
             topLeft = Offset(cx - bodyW / 2f, cy - bodyH / 2f),
             size = Size(bodyW, bodyH),
-            cornerRadius = CornerRadius(44f, 44f),
-            style = Stroke(width = 3f)
+            cornerRadius = CornerRadius(44f * u, 44f * u),
+            style = Stroke(width = 2.5f * u)
         )
 
-        fun btnColor(name: String, base: Color = Color(0xFF474A54)): Color =
-            if (name in highlightedButtons) FantechColors.Red else base
-
-        // Bumpers LB / RB
-        drawRoundRect(btnColor("LB"), Offset(cx - bodyW * 0.36f, cy - bodyH * 0.56f), Size(48f, 12f), CornerRadius(6f, 6f))
-        drawRoundRect(btnColor("RB"), Offset(cx + bodyW * 0.36f - 48f, cy - bodyH * 0.56f), Size(48f, 12f), CornerRadius(6f, 6f))
-
-        // Left Stick (with live deflection if testing)
-        val lsCenter = Offset(cx - bodyW * 0.25f, cy - 10f)
-        drawCircle(Color(0xFF1A1C21), 22f, lsCenter)
+        // Left Stick (top-left Xbox layout)
+        val lsCenter = Offset(cx - bodyW * 0.27f, cy - bodyH * 0.10f)
+        drawCircle(Color(0xFF17181C), 25f * u, lsCenter)
         val lsKnob = if (inputState != null) {
-            Offset(lsCenter.x + inputState.leftStickX * 14f, lsCenter.y + inputState.leftStickY * 14f)
+            Offset(lsCenter.x + inputState.leftStickX * 15f * u, lsCenter.y + inputState.leftStickY * 15f * u)
         } else lsCenter
-        drawCircle(btnColor("LSB (L3)", Color(0xFF6B7080)), 14f, lsKnob)
+        drawCircle(btnColor(Color(0xFF6B7080), "LSB", "LSB (L3)"), 16f * u, lsKnob)
 
-        // D-Pad
-        val dpadCenter = Offset(cx - bodyW * 0.12f, cy + 24f)
-        drawRect(btnColor("D-Pad Up", btnColor("Up")), Offset(dpadCenter.x - 6f, dpadCenter.y - 18f), Size(12f, 12f))
-        drawRect(btnColor("D-Pad Down", btnColor("Down")), Offset(dpadCenter.x - 6f, dpadCenter.y + 6f), Size(12f, 12f))
-        drawRect(btnColor("D-Pad Left", btnColor("Left")), Offset(dpadCenter.x - 18f, dpadCenter.y - 6f), Size(12f, 12f))
-        drawRect(btnColor("D-Pad Right", btnColor("Right")), Offset(dpadCenter.x + 6f, dpadCenter.y - 6f), Size(12f, 12f))
+        // 4-Way D-Pad (bottom-left)
+        val dpad = Offset(cx - bodyW * 0.14f, cy + bodyH * 0.24f)
+        val arm = 13f * u
+        drawRoundRect(btnColor(names = arrayOf("Up", "D-Pad Up")), Offset(dpad.x - arm / 2f, dpad.y - arm * 1.45f), Size(arm, arm), CornerRadius(3f * u, 3f * u))
+        drawRoundRect(btnColor(names = arrayOf("Down", "D-Pad Down")), Offset(dpad.x - arm / 2f, dpad.y + arm * 0.45f), Size(arm, arm), CornerRadius(3f * u, 3f * u))
+        drawRoundRect(btnColor(names = arrayOf("Left", "D-Pad Left")), Offset(dpad.x - arm * 1.45f, dpad.y - arm / 2f), Size(arm, arm), CornerRadius(3f * u, 3f * u))
+        drawRoundRect(btnColor(names = arrayOf("Right", "D-Pad Right")), Offset(dpad.x + arm * 0.45f, dpad.y - arm / 2f), Size(arm, arm), CornerRadius(3f * u, 3f * u))
+        drawCircle(Color(0xFF343640), 5f * u, dpad)
 
-        // Right Stick
-        val rsCenter = Offset(cx + bodyW * 0.12f, cy + 24f)
-        drawCircle(Color(0xFF1A1C21), 22f, rsCenter)
+        // Right Stick (bottom-right)
+        val rsCenter = Offset(cx + bodyW * 0.14f, cy + bodyH * 0.24f)
+        drawCircle(Color(0xFF17181C), 25f * u, rsCenter)
         val rsKnob = if (inputState != null) {
-            Offset(rsCenter.x + inputState.rightStickX * 14f, rsCenter.y + inputState.rightStickY * 14f)
+            Offset(rsCenter.x + inputState.rightStickX * 15f * u, rsCenter.y + inputState.rightStickY * 15f * u)
         } else rsCenter
-        drawCircle(btnColor("RSB (R3)", Color(0xFF6B7080)), 14f, rsKnob)
+        drawCircle(btnColor(Color(0xFF6B7080), "RSB", "RSB (R3)"), 16f * u, rsKnob)
 
-        // Face buttons A / B / X / Y
-        val faceCenter = Offset(cx + bodyW * 0.26f, cy - 10f)
-        drawCircle(btnColor("Y"), 10f, Offset(faceCenter.x, faceCenter.y - 18f))
-        drawCircle(btnColor("A"), 10f, Offset(faceCenter.x, faceCenter.y + 18f))
-        drawCircle(btnColor("X"), 10f, Offset(faceCenter.x - 18f, faceCenter.y))
-        drawCircle(btnColor("B"), 10f, Offset(faceCenter.x + 18f, faceCenter.y))
+        // Center cluster: Select, Home, Start, Snap, Turbo
+        drawCircle(btnColor(names = arrayOf("Select")), 7f * u, Offset(cx - 24f * u, cy - 10f * u))
+        drawCircle(btnColor(Color(0xFF525663), "Home"), 11f * u, Offset(cx, cy - 12f * u))
+        drawCircle(btnColor(names = arrayOf("Start")), 7f * u, Offset(cx + 24f * u, cy - 10f * u))
+        drawRoundRect(btnColor(names = arrayOf("Snap", "Capture")), Offset(cx - 19f * u, cy + 10f * u), Size(14f * u, 9f * u), CornerRadius(3f * u, 3f * u))
+        drawRoundRect(btnColor(names = arrayOf("Turbo", "M")), Offset(cx + 5f * u, cy + 10f * u), Size(14f * u, 9f * u), CornerRadius(3f * u, 3f * u))
 
-        // Back paddles L4 / R4 indicators
-        drawRoundRect(btnColor("L4 Paddle", btnColor("L4")), Offset(cx - bodyW * 0.30f, cy + bodyH * 0.42f), Size(32f, 10f), CornerRadius(5f, 5f))
-        drawRoundRect(btnColor("R4 Paddle", btnColor("R4")), Offset(cx + bodyW * 0.30f - 32f, cy + bodyH * 0.42f), Size(32f, 10f), CornerRadius(5f, 5f))
+        // Face buttons Y (top), A (bottom), X (left), B (right)
+        val face = Offset(cx + bodyW * 0.28f, cy - bodyH * 0.10f)
+        drawCircle(btnColor(Color(0xFF474A56), "Y"), 11f * u, Offset(face.x, face.y - 21f * u))
+        drawCircle(btnColor(Color(0xFF474A56), "A"), 11f * u, Offset(face.x, face.y + 21f * u))
+        drawCircle(btnColor(Color(0xFF474A56), "X"), 11f * u, Offset(face.x - 21f * u, face.y))
+        drawCircle(btnColor(Color(0xFF474A56), "B"), 11f * u, Offset(face.x + 21f * u, face.y))
+
+        // Rear Paddles L4 / R4
+        drawRoundRect(btnColor(names = arrayOf("L4", "L4 Paddle")), Offset(cx - bodyW * 0.34f, cy + bodyH * 0.56f), Size(38f * u, 11f * u), CornerRadius(5f * u, 5f * u))
+        drawRoundRect(btnColor(names = arrayOf("R4", "R4 Paddle")), Offset(cx + bodyW * 0.34f - 38f * u, cy + bodyH * 0.56f), Size(38f * u, 11f * u), CornerRadius(5f * u, 5f * u))
     }
 }
 
 @Composable
 private fun StickVisualizer(label: String, x: Float, y: Float) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = Color.White)
         Canvas(
             modifier = Modifier
                 .size(130.dp)
@@ -1190,7 +1324,7 @@ private fun StickVisualizer(label: String, x: Float, y: Float) {
             )
             drawCircle(color = FantechColors.Red, radius = 10f, center = dot)
         }
-        Text("X: ${"%.2f".format(x)}  Y: ${"%.2f".format(y)}", style = MaterialTheme.typography.labelSmall)
+        Text("X: ${"%.2f".format(x)}  Y: ${"%.2f".format(y)}", style = MaterialTheme.typography.labelSmall, color = FantechColors.TextMuted)
     }
 }
 

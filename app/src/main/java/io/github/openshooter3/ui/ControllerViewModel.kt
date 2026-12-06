@@ -115,6 +115,12 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onAndroidKeyEvent(event: KeyEvent): Boolean {
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_POWER -> return false
+        }
         val label = when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> "A"
             KeyEvent.KEYCODE_BUTTON_B -> "B"
@@ -129,11 +135,14 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
             KeyEvent.KEYCODE_BUTTON_START -> "Start"
             KeyEvent.KEYCODE_BUTTON_SELECT -> "Select"
             KeyEvent.KEYCODE_BUTTON_MODE -> "Home"
+            KeyEvent.KEYCODE_BUTTON_C -> "Snap"
+            KeyEvent.KEYCODE_BUTTON_Z -> "Turbo"
+            KeyEvent.KEYCODE_MEDIA_RECORD, KeyEvent.KEYCODE_SYSRQ -> "Snap"
             KeyEvent.KEYCODE_DPAD_UP -> "Up"
             KeyEvent.KEYCODE_DPAD_DOWN -> "Down"
             KeyEvent.KEYCODE_DPAD_LEFT -> "Left"
             KeyEvent.KEYCODE_DPAD_RIGHT -> "Right"
-            else -> return false
+            else -> "Key(${event.keyCode})"
         }
         if (event.action == KeyEvent.ACTION_DOWN) {
             heldAndroidButtons.add(label)
@@ -149,15 +158,33 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
         val ly = event.getAxisValue(MotionEvent.AXIS_Y)
         val rx = event.getAxisValue(MotionEvent.AXIS_Z)
         val ry = event.getAxisValue(MotionEvent.AXIS_RZ)
-        val lt = (event.getAxisValue(MotionEvent.AXIS_LTRIGGER).coerceIn(0f, 1f) * 255).toInt()
-        val rt = (event.getAxisValue(MotionEvent.AXIS_RTRIGGER).coerceIn(0f, 1f) * 255).toInt()
+        val ltRaw = maxOf(
+            event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+            event.getAxisValue(MotionEvent.AXIS_BRAKE)
+        )
+        val rtRaw = maxOf(
+            event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+            event.getAxisValue(MotionEvent.AXIS_GAS)
+        )
+        val lt = (ltRaw.coerceIn(0f, 1f) * 255).toInt()
+        val rt = (rtRaw.coerceIn(0f, 1f) * 255).toInt()
+
+        val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        heldAndroidButtons.removeAll(setOf("Up", "Down", "Left", "Right"))
+        if (hatY <= -0.5f) heldAndroidButtons.add("Up")
+        if (hatY >= 0.5f) heldAndroidButtons.add("Down")
+        if (hatX <= -0.5f) heldAndroidButtons.add("Left")
+        if (hatX >= 0.5f) heldAndroidButtons.add("Right")
+
         _androidInput.value = _androidInput.value.copy(
             leftStickX = lx,
             leftStickY = ly,
             rightStickX = rx,
             rightStickY = ry,
             leftTrigger = lt,
-            rightTrigger = rt
+            rightTrigger = rt,
+            buttons = heldAndroidButtons.toSet()
         )
     }
 

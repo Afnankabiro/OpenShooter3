@@ -101,6 +101,8 @@ class UsbControllerManager(private val context: Context) {
     private var configReaderJob: Job? = null
     private var gamepadReaderJob: Job? = null
     private var heartbeatJob: Job? = null
+    @Volatile
+    private var testModeActive: Boolean = false
 
     private val profileBuffer = ByteArray(HidConstants.PROFILE_LENGTH)
     @Volatile
@@ -409,11 +411,19 @@ class UsbControllerManager(private val context: Context) {
         }
     }
 
+    fun setTestMode(enabled: Boolean) {
+        if (testModeActive == enabled) return
+        testModeActive = enabled
+        if (_state.value.connectionState == ConnectionState.CONNECTED_CONFIG) {
+            scope.launch { sendHid(HidCommands.heartbeat(testMode = enabled)) }
+        }
+    }
+
     private fun startHeartbeat() {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
             while (isActive) {
-                sendHid(HidCommands.heartbeat(testMode = false))
+                sendHid(HidCommands.heartbeat(testMode = testModeActive))
                 delay(1000)
             }
         }

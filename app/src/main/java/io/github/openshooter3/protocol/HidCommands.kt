@@ -205,7 +205,14 @@ data class GamepadInputState(
     val leftTrigger: Int = 0,
     val rightTrigger: Int = 0,
     val dpadHat: Int = 0x0F,
-    val buttons: Set<String> = emptySet()
+    val buttons: Set<String> = emptySet(),
+    val gyroX: Int = 0,
+    val gyroY: Int = 0,
+    val gyroZ: Int = 0,
+    val accelX: Int = 0,
+    val accelY: Int = 0,
+    val accelZ: Int = 0,
+    val rawStatusHex: String = ""
 ) {
     companion object {
         fun parseHidReport(buf: ByteArray): GamepadInputState? {
@@ -220,6 +227,13 @@ data class GamepadInputState(
             }
             fun bit(byteIdx: Int, bitIdx: Int): Boolean =
                 ((buf[byteIdx].toInt() and 0xFF) and (1 shl bitIdx)) != 0
+            fun int16Le(offset: Int): Int {
+                if (offset + 1 >= buf.size) return 0
+                val lo = buf[offset].toInt() and 0xFF
+                val hi = buf[offset + 1].toInt() and 0xFF
+                val v = (hi shl 8) or lo
+                return if (v >= 0x8000) v - 0x10000 else v
+            }
 
             val hat = buf[5].toInt() and 0x0F
             val pressed = buildSet {
@@ -240,11 +254,17 @@ data class GamepadInputState(
                 if (bit(6, 6)) add("LSB")
                 if (bit(6, 7)) add("RSB")
                 if (bit(7, 0)) add("Home")
-                if (bit(7, 1)) add("Capture")
+                if (bit(7, 1)) add("Snap")
+                if (bit(7, 2)) add("Btn7.2")
                 if (bit(7, 3)) add("L4")
                 if (bit(7, 4)) add("R4")
-                if (bit(7, 5)) add("M")
+                if (bit(7, 5)) add("Turbo")
+                if (bit(7, 6)) add("Btn7.6")
+                if (bit(7, 7)) add("Btn7.7")
             }
+
+            val statusHex = buf.copyOfRange(5, minOf(12, buf.size))
+                .joinToString(" ") { "%02X".format(it) }
 
             return GamepadInputState(
                 leftStickX = normX(buf[1].toInt() and 0xFF),
@@ -254,7 +274,14 @@ data class GamepadInputState(
                 leftTrigger = buf[8].toInt() and 0xFF,
                 rightTrigger = buf[9].toInt() and 0xFF,
                 dpadHat = hat,
-                buttons = pressed
+                buttons = pressed,
+                gyroX = int16Le(12),
+                gyroY = int16Le(14),
+                gyroZ = int16Le(16),
+                accelX = int16Le(18),
+                accelY = int16Le(20),
+                accelZ = int16Le(22),
+                rawStatusHex = statusHex
             )
         }
     }
