@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shooter III WGP13S Config / Gamepad mode (0x0284:0x028C) -->
+    <usb-device vendor-id="644" product-id="652" />
+    <!-- Companion / Dongle IDs observed in device table -->
+    <usb-device vendor-id="9571" product-id="1397" />
+    <usb-device vendor-id="643" product-id="1" />
+    <!-- JieLi DFU VID (0x4C4A) -->
+    <usb-device vendor-id="19530" />
+</resources>

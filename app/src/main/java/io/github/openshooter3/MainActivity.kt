@@ -1,0 +1,46 @@
+package io.github.openshooter3
+
+import android.os.Bundle
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import io.github.openshooter3.ui.ControllerViewModel
+import io.github.openshooter3.ui.OpenShooter3App
+import io.github.openshooter3.ui.OpenShooterTheme
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: ControllerViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            OpenShooterTheme {
+                OpenShooter3App(viewModel)
+            }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val isGamepad = (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+        if (isGamepad && viewModel.onAndroidKeyEvent(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        val isJoystick = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
+            event.action == MotionEvent.ACTION_MOVE
+        if (isJoystick) {
+            viewModel.onAndroidMotionEvent(event)
+            return true
+        }
+        return super.onGenericMotionEvent(event)
+    }
+}

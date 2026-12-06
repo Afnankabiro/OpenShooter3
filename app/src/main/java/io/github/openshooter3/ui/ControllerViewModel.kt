@@ -1,0 +1,154 @@
+package io.github.openshooter3.ui
+
+import android.app.Application
+import android.view.KeyEvent
+import android.view.MotionEvent
+import androidx.lifecycle.AndroidViewModel
+import io.github.openshooter3.dfu.UfwImage
+import io.github.openshooter3.protocol.ControllerProfile
+import io.github.openshooter3.protocol.GamepadButton
+import io.github.openshooter3.protocol.GamepadInputState
+import io.github.openshooter3.protocol.MotorConfig
+import io.github.openshooter3.protocol.StickConfig
+import io.github.openshooter3.usb.ControllerSessionState
+import io.github.openshooter3.usb.UsbControllerManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+class ControllerViewModel(application: Application) : AndroidViewModel(application) {
+    val usbManager = UsbControllerManager(application)
+    val usbState: StateFlow<ControllerSessionState> = usbManager.state
+
+    private val _draftProfile = MutableStateFlow(ControllerProfile())
+    val draftProfile: StateFlow<ControllerProfile> = _draftProfile.asStateFlow()
+
+    private val _androidInput = MutableStateFlow(GamepadInputState())
+    val androidInput: StateFlow<GamepadInputState> = _androidInput.asStateFlow()
+
+    private val _selectedUfw = MutableStateFlow<UfwImage?>(null)
+    val selectedUfw: StateFlow<UfwImage?> = _selectedUfw.asStateFlow()
+
+    private val _ufwStatus = MutableStateFlow("No .ufw file selected")
+    val ufwStatus: StateFlow<String> = _ufwStatus.asStateFlow()
+
+    private val heldAndroidButtons = mutableSetOf<String>()
+
+    init {
+        usbManager.register()
+    }
+
+    fun syncDraftFromController() {
+        _draftProfile.value = usbState.value.profile
+    }
+
+    fun updateProfileName(name: String) {
+        _draftProfile.value = _draftProfile.value.copy(profileName = name.take(31))
+    }
+
+    fun remapButton(slot: GamepadButton, target: GamepadButton) {
+        val next = _draftProfile.value.keyMappings.toMutableMap()
+        next[slot] = target
+        _draftProfile.value = _draftProfile.value.copy(keyMappings = next)
+    }
+
+    fun resetMappingsToDefault() {
+        _draftProfile.value = _draftProfile.value.copy(keyMappings = ControllerProfile.defaultMappings())
+    }
+
+    fun updateLeftStick(transform: StickConfig.() -> StickConfig) {
+        _draftProfile.value = _draftProfile.value.copy(leftStick = _draftProfile.value.leftStick.transform())
+    }
+
+    fun updateRightStick(transform: StickConfig.() -> StickConfig) {
+        _draftProfile.value = _draftProfile.value.copy(rightStick = _draftProfile.value.rightStick.transform())
+    }
+
+    fun updateMotor(transform: MotorConfig.() -> MotorConfig) {
+        _draftProfile.value = _draftProfile.value.copy(motor = _draftProfile.value.motor.transform())
+    }
+
+    fun saveDraftToController() {
+        usbManager.saveProfile(_draftProfile.value)
+    }
+
+    fun switchProfile(index: Int) {
+        usbManager.loadProfile(index)
+    }
+
+    fun testRumble() {
+        val m = _draftProfile.value.motor
+        usbManager.testVibration(m.leftVibration * 255 / 100, m.rightVibration * 255 / 100)
+    }
+
+    fun stopRumble() {
+        usbManager.testVibration(0, 0)
+    }
+
+    fun loadUfwBytes(bytes: ByteArray, fileName: String) {
+        val parsed = UfwImage.parse(bytes)
+        _selectedUfw.value = parsed
+        _ufwStatus.value = if (parsed != null) {
+            "$fileName • Chip: ${parsed.pid} • Entries: ${parsed.entries.size} • Size: ${parsed.fileSize} B"
+        } else {
+            "$fileName • Invalid or encrypted .ufw (expected No_Key .ufw image)"
+        }
+    }
+
+    fun startFirmwareFlash() {
+        val img = _selectedUfw.value ?: return
+        usbManager.flashHidFirmware(img.rawBytes)
+    }
+
+    fun onAndroidKeyEvent(event: KeyEvent): Boolean {
+        val label = when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_A -> "A"
+            KeyEvent.KEYCODE_BUTTON_B -> "B"
+            KeyEvent.KEYCODE_BUTTON_X -> "X"
+            KeyEvent.KEYCODE_BUTTON_Y -> "Y"
+            KeyEvent.KEYCODE_BUTTON_L1 -> "LB"
+            KeyEvent.KEYCODE_BUTTON_R1 -> "RB"
+            KeyEvent.KEYCODE_BUTTON_L2 -> "LT"
+            KeyEvent.KEYCODE_BUTTON_R2 -> "RT"
+            KeyEvent.KEYCODE_BUTTON_THUMBL -> "LSB"
+            KeyEvent.KEYCODE_BUTTON_THUMBR -> "RSB"
+            KeyEvent.KEYCODE_BUTTON_START -> "Start"
+            KeyEvent.KEYCODE_BUTTON_SELECT -> "Select"
+            KeyEvent.KEYCODE_BUTTON_MODE -> "Home"
+            KeyEvent.KEYCODE_DPAD_UP -> "Up"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "Down"
+            KeyEvent.KEYCODE_DPAD_LEFT -> "Left"
+            KeyEvent.KEYCODE_DPAD_RIGHT -> "Right"
+            else -> return false
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            heldAndroidButtons.add(label)
+        } else if (event.action == KeyEvent.ACTION_UP) {
+            heldAndroidButtons.remove(label)
+        }
+        _androidInput.value = _androidInput.value.copy(buttons = heldAndroidButtons.toSet())
+        return true
+    }
+
+    fun onAndroidMotionEvent(event: MotionEvent) {
+        val lx = event.getAxisValue(MotionEvent.AXIS_X)
+        val ly = event.getAxisValue(MotionEvent.AXIS_Y)
+        val rx = event.getAxisValue(MotionEvent.AXIS_Z)
+        val ry = event.getAxisValue(MotionEvent.AXIS_RZ)
+        val lt = (event.getAxisValue(MotionEvent.AXIS_LTRIGGER).coerceIn(0f, 1f) * 255).toInt()
+        val rt = (event.getAxisValue(MotionEvent.AXIS_RTRIGGER).coerceIn(0f, 1f) * 255).toInt()
+        _androidInput.value = _androidInput.value.copy(
+            leftStickX = lx,
+            leftStickY = ly,
+            rightStickX = rx,
+            rightStickY = ry,
+            leftTrigger = lt,
+            rightTrigger = rt
+        )
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        usbManager.unregister()
+    }
+}

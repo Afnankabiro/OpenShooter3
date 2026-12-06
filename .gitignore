@@ -1,0 +1,28 @@
+# Proprietary / Extracted Reference Files (NEVER COMMIT)
+extracted/
+*.exe
+*.7z
+*.asar
+*.dll
+*.dylib
+*.ufw
+*.pdb
+
+# Android / Gradle build outputs
+.gradle/
+build/
+*/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+captures/
+.cxx/
+*.iml
+.idea/
+.DS_Store
+*.code-workspace
+*.jks
+*.keystore
