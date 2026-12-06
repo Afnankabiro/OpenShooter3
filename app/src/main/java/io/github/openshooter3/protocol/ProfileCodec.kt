@@ -65,12 +65,29 @@ data class MotorConfig(
     }
 }
 
+data class MotionConfig(
+    val activateBehavior: Int = 0, // 0=Off, 1=Press to turn on, 2=Always On, 3=Press to turn off
+    val activateButton: GamepadButton = GamepadButton.NC,
+    val mapToRightStick: Boolean = true, // true=Aim (RS), false=Steer (LS)
+    val activeAxis: Int = 0, // 0=X+Y, 1=Vertical(Y), 2=Horizontal(X)
+    val motionAxis: Int = 0, // 0=Yaw+Roll, 1=Yaw, 2=Roll
+    val invertX: Boolean = false,
+    val invertY: Boolean = false,
+    val responseLevel: Int = 2, // 1=Aggressive, 2=Default, 3=Smooth, 4=Custom
+    val antiDeadzone: Int = 0,
+    val originalData1: Int = 47,
+    val targetData1: Int = 24,
+    val originalData2: Int = 255,
+    val targetData2: Int = 127
+)
+
 data class ControllerProfile(
     val profileName: String = "Profile 1",
     val motor: MotorConfig = MotorConfig(),
     val leftStick: StickConfig = StickConfig(),
     val rightStick: StickConfig = StickConfig(),
     val triggers: TriggerConfig = TriggerConfig(),
+    val motion: MotionConfig = MotionConfig(),
     val swapDpadAndLeftStick: Boolean = false,
     val dpadDiagonalLock: Boolean = false,
     val abxySwitch: Boolean = false,
@@ -85,6 +102,7 @@ data class ControllerProfile(
             leftStick == other.leftStick &&
             rightStick == other.rightStick &&
             triggers == other.triggers &&
+            motion == other.motion &&
             swapDpadAndLeftStick == other.swapDpadAndLeftStick &&
             dpadDiagonalLock == other.dpadDiagonalLock &&
             abxySwitch == other.abxySwitch &&
@@ -98,6 +116,7 @@ data class ControllerProfile(
         result = 31 * result + leftStick.hashCode()
         result = 31 * result + rightStick.hashCode()
         result = 31 * result + triggers.hashCode()
+        result = 31 * result + motion.hashCode()
         result = 31 * result + swapDpadAndLeftStick.hashCode()
         result = 31 * result + dpadDiagonalLock.hashCode()
         result = 31 * result + abxySwitch.hashCode()
@@ -145,6 +164,7 @@ object ProfileCodec {
     // Offsets verified against main.js ($e.Values / ot) and live WGP13S v2.13 dump
     private const val OFF_NAME = 0
     private const val OFF_MOTOR = 34
+    private const val OFF_SENSOR = 41
     private const val OFF_RESERVE = 51
     private const val OFF_STANDARD_BUTTONS = 58
     private const val OFF_FL1 = 122
@@ -217,6 +237,7 @@ object ProfileCodec {
 
         val leftStick = decodeStick(raw, OFF_LEFT_STICK)
         val rightStick = decodeStick(raw, OFF_RIGHT_STICK)
+        val motion = decodeMotion(raw, OFF_SENSOR)
 
         return ControllerProfile(
             profileName = name,
@@ -224,6 +245,7 @@ object ProfileCodec {
             leftStick = leftStick,
             rightStick = rightStick,
             triggers = triggers,
+            motion = motion,
             swapDpadAndLeftStick = swapDpadLs,
             dpadDiagonalLock = dpadLock,
             abxySwitch = abxySwitch,
@@ -243,6 +265,9 @@ object ProfileCodec {
         // Motor (2B discrete levels: 0, 40, 70, 100)
         out[OFF_MOTOR] = MotorConfig.snapToLevel(profile.motor.leftVibration).toByte()
         out[OFF_MOTOR + 1] = MotorConfig.snapToLevel(profile.motor.rightVibration).toByte()
+
+        // Motion / Gyro Sensor (10B at offset 41..50)
+        encodeMotion(out, OFF_SENSOR, profile.motion)
 
         // Reserve (7B)
         out[OFF_RESERVE] = if (profile.swapDpadAndLeftStick) 1 else 0
@@ -328,5 +353,78 @@ object ProfileCodec {
         buf[off + 9] = 1
         val edgeByte = stick.edgeDeadzone.coerceIn(1, 100) or (if (stick.rawDeadzone) 0x80 else 0)
         buf[off + 10] = edgeByte.toByte()
+    }
+
+    private fun decodeMotion(buf: ByteArray, off: Int): MotionConfig {
+        val b0 = buf[off].toInt() and 0xFF
+        val b1 = buf[off + 1].toInt() and 0xFF
+        val bit1 = (b0 and (1 shl 1)) != 0
+        val bit7 = (b0 and (1 shl 7)) != 0
+        val activateBehavior = when {
+            b1 == 1 -> 2 // Always On
+            bit1 -> 1    // Press to turn on
+            bit7 -> 3    // Press to turn off
+            else -> 0    // Off
+        }
+        val activeAxis = if ((b0 and (1 shl 2)) != 0) 1 else 0
+        val invertY = (b0 and (1 shl 3)) != 0
+        val invertX = (b0 and (1 shl 4)) != 0
+        val bit5 = (b0 and (1 shl 5)) != 0
+        val bit6 = (b0 and (1 shl 6)) != 0
+        val motionAxis = when {
+            bit5 && bit6 -> 0
+            bit5 -> 1
+            else -> 2
+        }
+        val btnCode = buf[off + 2].toInt() and 0xFF
+        val actBtn = if (btnCode > 0) GamepadButton.fromCode(btnCode) ?: GamepadButton.NC else GamepadButton.NC
+        val respLevel = (buf[off + 3].toInt() and 0xFF).let { if (it in 1..4) it else 2 }
+        val antiDz = (buf[off + 4].toInt() and 0xFF).coerceIn(0, 100)
+        var orig1 = buf[off + 5].toInt() and 0xFF
+        var targ1 = buf[off + 6].toInt() and 0xFF
+        var orig2 = buf[off + 7].toInt() and 0xFF
+        var targ2 = buf[off + 8].toInt() and 0xFF
+        if (respLevel == 2 && orig1 == 0 && targ1 == 0 && orig2 == 0 && targ2 == 0) {
+            orig1 = 47; targ1 = 24; orig2 = 255; targ2 = 127
+        }
+        val mapToRs = (buf[off + 9].toInt() and 0xFF) != 1
+
+        return MotionConfig(
+            activateBehavior = activateBehavior,
+            activateButton = actBtn,
+            mapToRightStick = mapToRs,
+            activeAxis = activeAxis,
+            motionAxis = motionAxis,
+            invertX = invertX,
+            invertY = invertY,
+            responseLevel = respLevel,
+            antiDeadzone = antiDz,
+            originalData1 = orig1,
+            targetData1 = targ1,
+            originalData2 = orig2,
+            targetData2 = targ2
+        )
+    }
+
+    private fun encodeMotion(buf: ByteArray, off: Int, m: MotionConfig) {
+        val bit0 = 1
+        val bit1 = if (m.activateBehavior == 1) 1 else 0
+        val bit2 = if (m.activeAxis == 1) 1 else 0
+        val bit3 = if (m.invertY) 1 else 0
+        val bit4 = if (m.invertX) 1 else 0
+        val bit5 = if (m.motionAxis == 0 || m.motionAxis == 1) 1 else 0
+        val bit6 = if (m.motionAxis == 0 || m.motionAxis == 2) 1 else 0
+        val bit7 = if (m.activateBehavior == 3) 1 else 0
+        buf[off] = (bit0 or (bit1 shl 1) or (bit2 shl 2) or (bit3 shl 3) or
+            (bit4 shl 4) or (bit5 shl 5) or (bit6 shl 6) or (bit7 shl 7)).toByte()
+        buf[off + 1] = if (m.activateBehavior == 2) 1 else 0
+        buf[off + 2] = m.activateButton.code.toByte()
+        buf[off + 3] = m.responseLevel.coerceIn(1, 4).toByte()
+        buf[off + 4] = m.antiDeadzone.coerceIn(0, 100).toByte()
+        buf[off + 5] = m.originalData1.coerceIn(0, 255).toByte()
+        buf[off + 6] = m.targetData1.coerceIn(0, 255).toByte()
+        buf[off + 7] = m.originalData2.coerceIn(0, 255).toByte()
+        buf[off + 8] = m.targetData2.coerceIn(0, 255).toByte()
+        buf[off + 9] = if (!m.mapToRightStick) 1 else 0
     }
 }

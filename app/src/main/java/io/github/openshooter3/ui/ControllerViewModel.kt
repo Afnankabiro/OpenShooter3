@@ -8,6 +8,7 @@ import io.github.openshooter3.dfu.UfwImage
 import io.github.openshooter3.protocol.ControllerProfile
 import io.github.openshooter3.protocol.GamepadButton
 import io.github.openshooter3.protocol.GamepadInputState
+import io.github.openshooter3.protocol.MotionConfig
 import io.github.openshooter3.protocol.MotorConfig
 import io.github.openshooter3.protocol.StickConfig
 import io.github.openshooter3.protocol.TriggerConfig
@@ -67,6 +68,10 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
 
     fun updateTriggers(transform: TriggerConfig.() -> TriggerConfig) {
         _draftProfile.value = _draftProfile.value.copy(triggers = _draftProfile.value.triggers.transform())
+    }
+
+    fun updateMotion(transform: MotionConfig.() -> MotionConfig) {
+        _draftProfile.value = _draftProfile.value.copy(motion = _draftProfile.value.motion.transform())
     }
 
     fun updateProfileFlags(transform: ControllerProfile.() -> ControllerProfile) {

@@ -8,6 +8,7 @@ import io.github.openshooter3.protocol.GamepadButton
 import io.github.openshooter3.protocol.HidCommands
 import io.github.openshooter3.protocol.HidConstants
 import io.github.openshooter3.protocol.HidResponse
+import io.github.openshooter3.protocol.MotionConfig
 import io.github.openshooter3.protocol.MotorConfig
 import io.github.openshooter3.protocol.ProfileCodec
 import io.github.openshooter3.protocol.StickConfig
@@ -76,6 +77,45 @@ class ProtocolUnitTest {
         assertEquals(GamepadButton.CRO, decoded.keyMappings[GamepadButton.FL1])
         assertEquals(GamepadButton.CIR, decoded.keyMappings[GamepadButton.FR1])
         assertEquals(GamepadButton.L1, decoded.keyMappings[GamepadButton.L2])
+    }
+
+    @Test
+    fun motionGyroSensorCodecMatchesFirmwareBytes41To50() {
+        val profile = ControllerProfile(
+            motion = MotionConfig(
+                activateBehavior = 1, // Press to turn on
+                activateButton = GamepadButton.L2,
+                mapToRightStick = false, // Steer (LS)
+                activeAxis = 0,
+                motionAxis = 1, // Yaw only
+                invertX = true,
+                invertY = false,
+                responseLevel = 3,
+                antiDeadzone = 15,
+                originalData1 = 30,
+                targetData1 = 45,
+                originalData2 = 220,
+                targetData2 = 120
+            )
+        )
+        val encoded = ProfileCodec.encode(profile)
+        // Byte 41: bit0=1, bit1=1 (ActivateBehavior=1), bit4=1 (invertX), bit5=1 (Yaw) => 0x33
+        assertEquals(0x33, encoded[41].toInt() and 0xFF)
+        assertEquals(0, encoded[42].toInt() and 0xFF)
+        assertEquals(GamepadButton.L2.code, encoded[43].toInt() and 0xFF)
+        assertEquals(3, encoded[44].toInt() and 0xFF)
+        assertEquals(15, encoded[45].toInt() and 0xFF)
+        assertEquals(1, encoded[50].toInt() and 0xFF) // !mapToRightStick
+
+        val decoded = ProfileCodec.decode(encoded).motion
+        assertEquals(1, decoded.activateBehavior)
+        assertEquals(GamepadButton.L2, decoded.activateButton)
+        assertEquals(false, decoded.mapToRightStick)
+        assertEquals(1, decoded.motionAxis)
+        assertTrue(decoded.invertX)
+        assertTrue(!decoded.invertY)
+        assertEquals(3, decoded.responseLevel)
+        assertEquals(15, decoded.antiDeadzone)
     }
 
     @Test
