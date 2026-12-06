@@ -1,5 +1,6 @@
 package io.github.openshooter3.ui
 
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -85,6 +86,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import io.github.openshooter3.protocol.ControllerProfile
 import io.github.openshooter3.protocol.GamepadButton
 import io.github.openshooter3.protocol.GamepadInputState
@@ -99,11 +101,28 @@ private data class NavTab(val label: String, val icon: ImageVector)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OpenShooter3App(vm: ControllerViewModel) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("openshooter3_prefs", Context.MODE_PRIVATE) }
+    var disclaimerAccepted by remember { mutableStateOf(prefs.getBoolean("disclaimer_accepted_v1", false)) }
+    var showDisclaimer by remember { mutableStateOf(!disclaimerAccepted) }
+
     val usbState by vm.usbState.collectAsState()
     val draft by vm.draftProfile.collectAsState()
     val androidInput by vm.androidInput.collectAsState()
     val androidDebug by vm.androidEventDebug.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
+
+    if (showDisclaimer) {
+        DisclaimerDialog(
+            canDismiss = disclaimerAccepted,
+            onAcknowledge = {
+                prefs.edit().putBoolean("disclaimer_accepted_v1", true).apply()
+                disclaimerAccepted = true
+                showDisclaimer = false
+            },
+            onDismiss = { showDisclaimer = false }
+        )
+    }
 
     LaunchedEffect(usbState.profile) {
         vm.syncDraftFromController()
@@ -150,7 +169,15 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     DesktopHeaderBar(usbState = usbState, onSave = { vm.saveDraftToController() })
                     Box(modifier = Modifier.weight(1f).padding(horizontal = 20.dp, vertical = 12.dp)) {
-                        TabContent(selectedTab, vm, usbState, draft, androidInput, androidDebug)
+                        TabContent(
+                            selectedTab = selectedTab,
+                            vm = vm,
+                            usbState = usbState,
+                            draft = draft,
+                            androidInput = androidInput,
+                            androidDebug = androidDebug,
+                            onOpenDisclaimer = { showDisclaimer = true }
+                        )
                     }
                 }
             }
@@ -206,7 +233,15 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                         .padding(padding)
                         .padding(horizontal = 14.dp)
                 ) {
-                    TabContent(selectedTab, vm, usbState, draft, androidInput, androidDebug)
+                    TabContent(
+                        selectedTab = selectedTab,
+                        vm = vm,
+                        usbState = usbState,
+                        draft = draft,
+                        androidInput = androidInput,
+                        androidDebug = androidDebug,
+                        onOpenDisclaimer = { showDisclaimer = true }
+                    )
                 }
             }
         }
@@ -387,16 +422,91 @@ private fun TabContent(
     usbState: ControllerSessionState,
     draft: ControllerProfile,
     androidInput: GamepadInputState,
-    androidDebug: String
+    androidDebug: String,
+    onOpenDisclaimer: () -> Unit
 ) {
     when (selectedTab) {
-        0 -> DashboardScreen(vm, usbState, draft)
+        0 -> DashboardScreen(vm, usbState, draft, onOpenDisclaimer)
         1 -> MappingScreen(vm, draft)
         2 -> SticksAndMotorsScreen(vm, draft)
         3 -> MotionScreen(vm, draft, usbState.inputState)
         4 -> TesterScreen(usbState.inputState, androidInput, androidDebug)
-        5 -> FirmwareScreen(vm)
+        5 -> FirmwareScreen(vm, onOpenDisclaimer)
     }
+}
+
+@Composable
+private fun DisclaimerDialog(
+    canDismiss: Boolean,
+    onAcknowledge: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { if (canDismiss) onDismiss() },
+        properties = DialogProperties(
+            dismissOnBackPress = canDismiss,
+            dismissOnClickOutside = canDismiss
+        ),
+        containerColor = FantechColors.BgCard,
+        title = {
+            Text(
+                "Disclaimer & Firmware Risk Notice",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "1. Independent Open-Source Project",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Text(
+                    "OpenShooter3 is an unofficial, independent open-source project provided \"AS IS\" without warranty of any kind, express or implied.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FantechColors.TextMuted
+                )
+
+                Text(
+                    "2. No Affiliation",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Text(
+                    "The developer of OpenShooter3 is not affiliated with, endorsed by, or connected to Fantech, GameSir, JieLi, Microsoft, or any other controller manufacturer or brand. All trademarks and product names belong to their respective owners.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FantechColors.TextMuted
+                )
+
+                Text(
+                    "3. Firmware Flashing Risks",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = FantechColors.Amber
+                )
+                Text(
+                    "Flashing firmware over USB HID or UDisk recovery writes directly to your controller's internal flash memory and carries serious risk of permanently bricking or damaging the hardware — especially if you flash an incompatible/corrupted .ufw file, lose battery/USB power, or unplug the cable mid-update. Firmware flashing is done strictly at your own risk.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFE6D5B8)
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onAcknowledge,
+                colors = ButtonDefaults.buttonColors(containerColor = FantechColors.Red)
+            ) {
+                Text(if (canDismiss) "Close" else "I Understand & Accept", color = Color.White)
+            }
+        }
+    )
 }
 
 @Composable
@@ -420,7 +530,8 @@ private fun PanelCard(
 private fun DashboardScreen(
     vm: ControllerViewModel,
     usbState: ControllerSessionState,
-    draft: ControllerProfile
+    draft: ControllerProfile,
+    onOpenDisclaimer: () -> Unit
 ) {
     val connState = usbState.connectionState
     var showFactoryResetDialog by remember { mutableStateOf(false) }
@@ -632,12 +743,23 @@ private fun DashboardScreen(
             }
         }
 
-        Text(
-            "Unofficial open-source USB controller companion. Currently only Fantech Shooter III (WGP13S) is supported — share your controller model and 'Dump USB Info' log to request support for other controllers. Not affiliated with Fantech or any manufacturer.",
-            style = MaterialTheme.typography.bodySmall,
-            color = FantechColors.TextMuted,
-            modifier = Modifier.padding(vertical = 4.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Unofficial open-source USB controller companion. Currently only Fantech Shooter III (WGP13S) is supported — share your controller model and 'Dump USB Info' log to request support for other controllers. Not affiliated with Fantech or any manufacturer.",
+                style = MaterialTheme.typography.bodySmall,
+                color = FantechColors.TextMuted,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
+            )
+            TextButton(onClick = onOpenDisclaimer) {
+                Text("Disclaimer")
+            }
+        }
         Spacer(Modifier.height(12.dp))
     }
 }
@@ -1490,7 +1612,7 @@ private fun StickVisualizer(label: String, x: Float, y: Float) {
 }
 
 @Composable
-private fun FirmwareScreen(vm: ControllerViewModel) {
+private fun FirmwareScreen(vm: ControllerViewModel, onOpenDisclaimer: () -> Unit) {
     val context = LocalContext.current
     val usbState by vm.usbState.collectAsState()
     val ufwStatus by vm.ufwStatus.collectAsState()
@@ -1517,10 +1639,13 @@ private fun FirmwareScreen(vm: ControllerViewModel) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("In-App Firmware Update (JieLi DFU)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Select an official No_Key .ufw firmware file from your device storage. Do not unplug the controller while flashing.",
+                    "Select an official No_Key .ufw firmware file from your device storage. Flashing carries hardware bricking risk if interrupted or mismatched — do not unplug the controller while flashing.",
                     style = MaterialTheme.typography.bodySmall,
                     color = FantechColors.TextMuted
                 )
+                TextButton(onClick = onOpenDisclaimer) {
+                    Text("View Disclaimer & Firmware Risk Notice")
+                }
                 OutlinedButton(
                     onClick = { picker.launch(arrayOf("*/*")) },
                     modifier = Modifier.fillMaxWidth()
