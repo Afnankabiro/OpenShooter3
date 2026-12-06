@@ -612,10 +612,12 @@ class UsbControllerManager(private val context: Context) {
                         sb.appendLine("  Probing HID IF${hidIf.id} (in=${inEp != null}, out=${outEp != null}):")
 
                         val probes = listOf(
-                            "ReadFW(0x07)" to HidCommands.readFirmwareVersion(),
+                            "Heartbeat(T4K)" to HidCommands.heartbeat(false),
                             "EnterCfg(0x01)" to HidCommands.enterProfileConfig(),
+                            "ReadFW(0x07)" to HidCommands.readFirmwareVersion(),
                             "ReadInfo(0x04)" to HidCommands.readDeviceInfo(1),
-                            "Heartbeat(T4K)" to HidCommands.heartbeat(false)
+                            "ReadProf0(0x04)" to HidCommands.readProfileChunks(1).first(),
+                            "ReadCurProf(0x0B)" to HidCommands.readCurrentProfile()
                         )
                         for ((label, pkt) in probes) {
                             val outRes = if (outEp != null) {
@@ -623,27 +625,30 @@ class UsbControllerManager(private val context: Context) {
                             } else {
                                 conn.controlTransfer(0x21, 0x09, 0x020F, hidIf.id, pkt, pkt.size, 300)
                             }
-                            val ctrlRes = conn.controlTransfer(0x21, 0x09, 0x020F, hidIf.id, pkt, pkt.size, 200)
-                            var non01Reply = "none"
-                            var sample01 = "none"
+                            val counts = mutableMapOf<Int, Int>()
+                            var reply10 = "none"
+                            var otherReply = "none"
                             if (inEp != null) {
                                 val rBuf = ByteArray(maxOf(64, inEp.maxPacketSize))
-                                repeat(15) {
-                                    val rLen = conn.bulkTransfer(inEp, rBuf, rBuf.size, 40)
+                                repeat(25) {
+                                    val rLen = conn.bulkTransfer(inEp, rBuf, rBuf.size, 25)
                                     if (rLen > 0) {
                                         val first = rBuf[0].toInt() and 0xFF
-                                        if (first != 0x01 && non01Reply == "none") {
-                                            non01Reply = rBuf.copyOf(rLen).joinToString(" ") { "%02X".format(it) }
-                                        } else if (first == 0x01 && sample01 == "none") {
-                                            sample01 = rBuf.copyOf(minOf(16, rLen)).joinToString(" ") { "%02X".format(it) } + "..."
+                                        counts[first] = (counts[first] ?: 0) + 1
+                                        if (first == 0x10 && reply10 == "none") {
+                                            reply10 = rBuf.copyOf(rLen).joinToString(" ") { "%02X".format(it) }
+                                        } else if (first != 0x01 && first != 0x00 && otherReply == "none") {
+                                            otherReply = rBuf.copyOf(rLen).joinToString(" ") { "%02X".format(it) }
+                                        } else if (first == 0x00 && otherReply == "none") {
+                                            otherReply = "00:" + rBuf.copyOf(minOf(16, rLen)).joinToString(" ") { "%02X".format(it) } + "..."
                                         }
                                     }
                                 }
                             }
-                            val featBuf = ByteArray(64)
-                            val featLen = conn.controlTransfer(0xA1, 0x01, 0x0310, hidIf.id, featBuf, featBuf.size, 200)
-                            val featStr = if (featLen > 0) featBuf.copyOf(featLen).joinToString(" ") { "%02X".format(it) } else "ret=$featLen"
-                            sb.appendLine("    $label -> epTx=$outRes ctrlTx=$ctrlRes rxNon01=$non01Reply feat10=$featStr (rx01=$sample01)")
+                            val countStr = counts.entries.joinToString(",") { "0x%02X=%d".format(it.key, it.value) }
+                            sb.appendLine("    $label -> tx=$outRes counts=[$countStr]")
+                            if (reply10 != "none") sb.appendLine("      RX10: $reply10")
+                            if (otherReply != "none") sb.appendLine("      OTHER: $otherReply")
                         }
                     }
 
