@@ -102,6 +102,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
     val usbState by vm.usbState.collectAsState()
     val draft by vm.draftProfile.collectAsState()
     val androidInput by vm.androidInput.collectAsState()
+    val androidDebug by vm.androidEventDebug.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(usbState.profile) {
@@ -109,6 +110,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
     }
 
     LaunchedEffect(selectedTab) {
+        vm.isTesterTabActive = (selectedTab == 4)
         vm.usbManager.setTestMode(selectedTab == 3 || selectedTab == 4)
     }
 
@@ -148,7 +150,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     DesktopHeaderBar(usbState = usbState, onSave = { vm.saveDraftToController() })
                     Box(modifier = Modifier.weight(1f).padding(horizontal = 20.dp, vertical = 12.dp)) {
-                        TabContent(selectedTab, vm, usbState, draft, androidInput)
+                        TabContent(selectedTab, vm, usbState, draft, androidInput, androidDebug)
                     }
                 }
             }
@@ -204,7 +206,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                         .padding(padding)
                         .padding(horizontal = 14.dp)
                 ) {
-                    TabContent(selectedTab, vm, usbState, draft, androidInput)
+                    TabContent(selectedTab, vm, usbState, draft, androidInput, androidDebug)
                 }
             }
         }
@@ -384,14 +386,15 @@ private fun TabContent(
     vm: ControllerViewModel,
     usbState: ControllerSessionState,
     draft: ControllerProfile,
-    androidInput: GamepadInputState
+    androidInput: GamepadInputState,
+    androidDebug: String
 ) {
     when (selectedTab) {
         0 -> DashboardScreen(vm, usbState, draft)
         1 -> MappingScreen(vm, draft)
         2 -> SticksAndMotorsScreen(vm, draft)
         3 -> MotionScreen(vm, draft, usbState.inputState)
-        4 -> TesterScreen(usbState.inputState, androidInput)
+        4 -> TesterScreen(usbState.inputState, androidInput, androidDebug)
         5 -> FirmwareScreen(vm)
     }
 }
@@ -1004,22 +1007,11 @@ private fun MotionScreen(vm: ControllerViewModel, draft: ControllerProfile, inpu
 
 @Composable
 private fun MotionSensorVisualizer(inputState: GamepadInputState) {
-    var smoothGx by remember { mutableStateOf(0f) }
-    var smoothGy by remember { mutableStateOf(0f) }
-    var smoothGz by remember { mutableStateOf(0f) }
-    var smoothAx by remember { mutableStateOf(0f) }
-    var smoothAy by remember { mutableStateOf(0f) }
-    var smoothAz by remember { mutableStateOf(0f) }
-
-    LaunchedEffect(inputState) {
-        val alpha = 0.2f
-        smoothGx += (inputState.gyroX - smoothGx) * alpha
-        smoothGy += (inputState.gyroY - smoothGy) * alpha
-        smoothGz += (inputState.gyroZ - smoothGz) * alpha
-        smoothAx += (inputState.accelX - smoothAx) * alpha
-        smoothAy += (inputState.accelY - smoothAy) * alpha
-        smoothAz += (inputState.accelZ - smoothAz) * alpha
-    }
+    // 1g accelerometer magnitude on WGP13S is ~4650; gyro rate is signed 16-bit
+    val tiltX = (inputState.accelX / 4650f).coerceIn(-1f, 1f)
+    val tiltY = (inputState.accelY / 4650f).coerceIn(-1f, 1f)
+    val gyroDx = (inputState.gyroY / 8192f).coerceIn(-1f, 1f)
+    val gyroDy = (inputState.gyroX / 8192f).coerceIn(-1f, 1f)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -1027,11 +1019,6 @@ private fun MotionSensorVisualizer(inputState: GamepadInputState) {
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val tiltX = (smoothAx / 32768f).coerceIn(-1f, 1f)
-            val tiltY = (smoothAy / 32768f).coerceIn(-1f, 1f)
-            val gyroDx = (smoothGy / 32768f).coerceIn(-1f, 1f)
-            val gyroDy = (smoothGx / 32768f).coerceIn(-1f, 1f)
-
             Canvas(
                 modifier = Modifier
                     .size(130.dp)
@@ -1054,31 +1041,24 @@ private fun MotionSensorVisualizer(inputState: GamepadInputState) {
 
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    "Gyro X: ${smoothGx.roundToInt()}   Y: ${smoothGy.roundToInt()}   Z: ${smoothGz.roundToInt()}",
+                    "Gyro (deg/s raw): X=${inputState.gyroX}  Y=${inputState.gyroY}  Z=${inputState.gyroZ}",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = Color.White
                 )
-                LinearProgressIndicator(
-                    progress = { ((smoothGx / 65536f) + 0.5f).coerceIn(0f, 1f) },
-                    color = FantechColors.Red,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                LinearProgressIndicator(
-                    progress = { ((smoothGy / 65536f) + 0.5f).coerceIn(0f, 1f) },
-                    color = FantechColors.Red,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                LinearProgressIndicator(
-                    progress = { ((smoothGz / 65536f) + 0.5f).coerceIn(0f, 1f) },
-                    color = FantechColors.Red,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                SignedCenterBar(value = (inputState.gyroX / 8192f).coerceIn(-1f, 1f), color = FantechColors.Red)
+                SignedCenterBar(value = (inputState.gyroY / 8192f).coerceIn(-1f, 1f), color = FantechColors.Red)
+                SignedCenterBar(value = (inputState.gyroZ / 8192f).coerceIn(-1f, 1f), color = FantechColors.Red)
                 Text(
-                    "Accel X: ${smoothAx.roundToInt()}   Y: ${smoothAy.roundToInt()}   Z: ${smoothAz.roundToInt()}",
+                    "Tilt (1g≈4650): X=${inputState.accelX}  Y=${inputState.accelY}  Z=${inputState.accelZ}",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = Color(0xFF40C4FF)
+                )
+                Text(
+                    "Note: PC app shows static Yaw/Roll diagrams + curve below; this monitor reads the live 6-axis stream.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FantechColors.TextMuted
                 )
             }
         }
@@ -1089,6 +1069,25 @@ private fun MotionSensorVisualizer(inputState: GamepadInputState) {
                 fontFamily = FontFamily.Monospace,
                 color = FantechColors.TextMuted
             )
+        }
+    }
+}
+
+@Composable
+private fun SignedCenterBar(value: Float, color: Color) {
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .background(Color(0xFF17181C), RoundedCornerShape(3.dp))
+    ) {
+        val mid = size.width / 2f
+        drawLine(FantechColors.Border, Offset(mid, 0f), Offset(mid, size.height), strokeWidth = 2f)
+        val span = (size.width / 2f) * value.coerceIn(-1f, 1f)
+        if (span >= 0f) {
+            drawRect(color, Offset(mid, 0f), Size(span, size.height))
+        } else {
+            drawRect(color, Offset(mid + span, 0f), Size(-span, size.height))
         }
     }
 }
@@ -1139,7 +1138,8 @@ private fun MotionCurvePreview(m: MotionConfig) {
 @Composable
 private fun TesterScreen(
     hidState: GamepadInputState,
-    androidState: GamepadInputState
+    androidState: GamepadInputState,
+    androidDebug: String
 ) {
     val activeButtons = hidState.buttons + androidState.buttons
     val lx = if (hidState.leftStickX != 0f) hidState.leftStickX else androidState.leftStickX
@@ -1224,6 +1224,14 @@ private fun TesterScreen(
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = FantechColors.TextMuted
+                    )
+                }
+                if (androidDebug.isNotEmpty()) {
+                    Text(
+                        "Android Input: $androidDebug",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFF40C4FF)
                     )
                 }
             }

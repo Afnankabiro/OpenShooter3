@@ -377,6 +377,12 @@ class UsbControllerManager(private val context: Context) {
         configInEp?.let { ep ->
             configReaderJob = scope.launch {
                 val buf = ByteArray(maxOf(HidConstants.REPORT_SIZE, ep.maxPacketSize))
+                var lastEmitNs = 0L
+                var prevButtons: Set<String> = emptySet()
+                var prevHat = 0x0F
+                var prevLt = 0
+                var prevRt = 0
+                val imuWindow = ArrayDeque<IntArray>(6)
                 while (isActive) {
                     val read = connection?.bulkTransfer(ep, buf, buf.size, 150) ?: -1
                     if (read > 0) {
@@ -386,9 +392,30 @@ class UsbControllerManager(private val context: Context) {
                             dfuResponseWaiter?.invoke(dfuBlock)
                         } else if (pkt[0] == HidConstants.REPORT_ID_IN) {
                             handleConfigResponse(HidResponse.parse(pkt))
-                        } else {
+                        } else if (pkt[0] == 0x01.toByte()) {
                             GamepadInputState.parseHidReport(pkt)?.let { gp ->
-                                updateState { copy(inputState = gp) }
+                                if (imuWindow.size >= 6) imuWindow.removeFirst()
+                                imuWindow.addLast(intArrayOf(gp.gyroX, gp.gyroY, gp.gyroZ, gp.accelX, gp.accelY, gp.accelZ))
+                                val now = System.nanoTime()
+                                val btnChanged = gp.buttons != prevButtons || gp.dpadHat != prevHat ||
+                                    gp.leftTrigger != prevLt || gp.rightTrigger != prevRt
+                                if (btnChanged || (now - lastEmitNs) >= 20_000_000L) {
+                                    lastEmitNs = now
+                                    prevButtons = gp.buttons
+                                    prevHat = gp.dpadHat
+                                    prevLt = gp.leftTrigger
+                                    prevRt = gp.rightTrigger
+                                    val n = imuWindow.size.coerceAtLeast(1)
+                                    val smoothed = gp.copy(
+                                        gyroX = imuWindow.sumOf { it[0] } / n,
+                                        gyroY = imuWindow.sumOf { it[1] } / n,
+                                        gyroZ = imuWindow.sumOf { it[2] } / n,
+                                        accelX = imuWindow.sumOf { it[3] } / n,
+                                        accelY = imuWindow.sumOf { it[4] } / n,
+                                        accelZ = imuWindow.sumOf { it[5] } / n
+                                    )
+                                    updateState { copy(inputState = smoothed) }
+                                }
                             }
                         }
                     }

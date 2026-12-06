@@ -34,7 +34,12 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
     private val _ufwStatus = MutableStateFlow("No .ufw file selected")
     val ufwStatus: StateFlow<String> = _ufwStatus.asStateFlow()
 
-    private val heldAndroidButtons = mutableSetOf<String>()
+    private val _androidEventDebug = MutableStateFlow("")
+    val androidEventDebug: StateFlow<String> = _androidEventDebug.asStateFlow()
+
+    private val heldKeyButtons = mutableSetOf<String>()
+    private val heldHatButtons = mutableSetOf<String>()
+    var isTesterTabActive: Boolean = false
 
     init {
         usbManager.register()
@@ -120,6 +125,8 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
             KeyEvent.KEYCODE_VOLUME_DOWN,
             KeyEvent.KEYCODE_VOLUME_MUTE,
             KeyEvent.KEYCODE_BACK,
+            KeyEvent.KEYCODE_HOME,
+            KeyEvent.KEYCODE_APP_SWITCH,
             KeyEvent.KEYCODE_POWER -> return false
         }
         val label = when (event.keyCode) {
@@ -143,14 +150,15 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
             KeyEvent.KEYCODE_DPAD_DOWN -> "Down"
             KeyEvent.KEYCODE_DPAD_LEFT -> "Left"
             KeyEvent.KEYCODE_DPAD_RIGHT -> "Right"
-            else -> "Key(${event.keyCode})"
+            else -> "Key(${event.keyCode}/sc=${event.scanCode})"
         }
         if (event.action == KeyEvent.ACTION_DOWN) {
-            heldAndroidButtons.add(label)
+            heldKeyButtons.add(label)
         } else if (event.action == KeyEvent.ACTION_UP) {
-            heldAndroidButtons.remove(label)
+            heldKeyButtons.remove(label)
         }
-        _androidInput.value = _androidInput.value.copy(buttons = heldAndroidButtons.toSet())
+        _androidEventDebug.value = "Key=${KeyEvent.keyCodeToString(event.keyCode)} sc=${event.scanCode} act=${event.action} src=0x${event.source.toString(16)}"
+        _androidInput.value = _androidInput.value.copy(buttons = (heldKeyButtons + heldHatButtons))
         return true
     }
 
@@ -172,12 +180,13 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
 
         val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
-        heldAndroidButtons.removeAll(setOf("Up", "Down", "Left", "Right"))
-        if (hatY <= -0.5f) heldAndroidButtons.add("Up")
-        if (hatY >= 0.5f) heldAndroidButtons.add("Down")
-        if (hatX <= -0.5f) heldAndroidButtons.add("Left")
-        if (hatX >= 0.5f) heldAndroidButtons.add("Right")
+        heldHatButtons.clear()
+        if (hatY <= -0.5f) heldHatButtons.add("Up")
+        if (hatY >= 0.5f) heldHatButtons.add("Down")
+        if (hatX <= -0.5f) heldHatButtons.add("Left")
+        if (hatX >= 0.5f) heldHatButtons.add("Right")
 
+        _androidEventDebug.value = "Hat=(${"%.1f".format(hatX)}, ${"%.1f".format(hatY)}) LS=(${"%.2f".format(lx)}, ${"%.2f".format(ly)})"
         _androidInput.value = _androidInput.value.copy(
             leftStickX = lx,
             leftStickY = ly,
@@ -185,7 +194,7 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
             rightStickY = ry,
             leftTrigger = lt,
             rightTrigger = rt,
-            buttons = heldAndroidButtons.toSet()
+            buttons = (heldKeyButtons + heldHatButtons)
         )
     }
 

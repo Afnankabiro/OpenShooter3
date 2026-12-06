@@ -36,19 +36,21 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val isGamepad = (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+        val isExternal = (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
-            (event.source and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
-        if (isGamepad && viewModel.onAndroidKeyEvent(event)) {
+            (event.source and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD ||
+            (viewModel.isTesterTabActive && event.deviceId > 0)
+        if (isExternal && viewModel.onAndroidKeyEvent(event)) {
             return true
         }
         return super.dispatchKeyEvent(event)
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        val isJoystick = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
-            (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-        if (isJoystick && event.action == MotionEvent.ACTION_MOVE) {
+        val isExternal = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
+            (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (event.source and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
+        if (isExternal && (event.action == MotionEvent.ACTION_MOVE || event.action == MotionEvent.ACTION_HOVER_MOVE)) {
             viewModel.onAndroidMotionEvent(event)
         }
         return super.dispatchGenericMotionEvent(event)
