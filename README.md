@@ -13,6 +13,11 @@ An original, clean-room Android application (Kotlin + Jetpack Compose) for confi
 ## Download
 Grab the latest APK from the **[GitHub Releases](https://github.com/Afnankabiro/OpenShooter3/releases)** page.
 
+## FAQ
+
+#### Controller won't save settings
+Please make sure you're connected via USB cable and NOT the wireless dongle. You cannot configure anything when connected via wireless dongle
+
 ## Screenshots
 
 | Home & On-Board Profiles | Read-Only USB & HID Diagnostics |
