@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -137,6 +138,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
         NavTab("Motion", Icons.Default.ScreenRotation),
         NavTab("Tester", Icons.Default.Build),
         NavTab("Firmware", Icons.Default.SystemUpdate),
+        NavTab("Settings", Icons.Default.Settings),
         NavTab("About", Icons.Default.Info)
     )
 
@@ -174,7 +176,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                             draft = draft,
                             androidInput = androidInput,
                             androidDebug = androidDebug,
-                            onOpenAbout = { selectedTab = 6 }
+                            onOpenAbout = { selectedTab = 7 }
                         )
                     }
                 }
@@ -209,11 +211,11 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                             TextButton(onClick = { vm.usbManager.scanAndConnect() }) {
                                 Text("Scan")
                             }
-                            androidx.compose.material3.IconButton(onClick = { selectedTab = 6 }) {
+                            androidx.compose.material3.IconButton(onClick = { selectedTab = 7 }) {
                                 Icon(
                                     Icons.Default.Info,
                                     contentDescription = "About",
-                                    tint = if (selectedTab == 6) FantechColors.Red else FantechColors.TextMuted
+                                    tint = if (selectedTab == 7) FantechColors.Red else FantechColors.TextMuted
                                 )
                             }
                         }
@@ -221,7 +223,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                 },
                 bottomBar = {
                     NavigationBar(containerColor = FantechColors.BgPanel) {
-                        tabs.take(6).forEachIndexed { idx, tab ->
+                        tabs.take(7).forEachIndexed { idx, tab ->
                             NavigationBarItem(
                                 selected = selectedTab == idx,
                                 onClick = { selectedTab = idx },
@@ -245,7 +247,7 @@ fun OpenShooter3App(vm: ControllerViewModel) {
                         draft = draft,
                         androidInput = androidInput,
                         androidDebug = androidDebug,
-                        onOpenAbout = { selectedTab = 6 }
+                        onOpenAbout = { selectedTab = 7 }
                     )
                 }
             }
@@ -442,7 +444,56 @@ private fun TabContent(
         3 -> MotionScreen(vm, draft, usbState.inputState)
         4 -> TesterScreen(usbState.inputState, androidInput, androidDebug)
         5 -> FirmwareScreen(vm, onOpenAbout)
-        6 -> AboutScreen()
+        6 -> SettingsScreen(vm)
+        7 -> AboutScreen()
+    }
+}
+
+@Composable
+private fun SettingsScreen(vm: ControllerViewModel) {
+    val loggingEnabled by vm.loggingEnabled.collectAsState()
+    val logFileLabel by vm.logFileLabel.collectAsState()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Spacer(Modifier.height(4.dp))
+        PanelCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Logging", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Enable logging", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (loggingEnabled && logFileLabel.isNotBlank()) {
+                                "Saving to: $logFileLabel"
+                            } else {
+                                "When enabled, logs are saved in Downloads/OpenShooter3"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FantechColors.TextMuted
+                        )
+                    }
+                    Switch(
+                        checked = loggingEnabled,
+                        onCheckedChange = { vm.setLoggingEnabled(it) }
+                    )
+                }
+                Text(
+                    "Logs connection, profile load/save/switch, chunk retries, and errors to a timestamped .log file " +
+                        "(one per enable). Useful when reporting bugs — attach the file from Downloads/OpenShooter3.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FantechColors.TextMuted
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }
 
@@ -589,36 +640,6 @@ private fun DashboardScreen(
                         usbState.statusLog,
                         style = MaterialTheme.typography.bodySmall,
                         color = FantechColors.Amber
-                    )
-                }
-            }
-        }
-
-        PanelCard {
-            val loggingEnabled by vm.loggingEnabled.collectAsState()
-            val logFileLabel by vm.logFileLabel.collectAsState()
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Enable logging", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            if (loggingEnabled && logFileLabel.isNotBlank()) {
-                                "Saving to: $logFileLabel"
-                            } else {
-                                "When enabled, logs are saved in Downloads/OpenShooter3"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FantechColors.TextMuted
-                        )
-                    }
-                    Switch(
-                        checked = loggingEnabled,
-                        onCheckedChange = { vm.setLoggingEnabled(it) }
                     )
                 }
             }
