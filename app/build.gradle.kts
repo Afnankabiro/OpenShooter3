@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -7,7 +10,7 @@ plugins {
 // Release signing: local keystore.properties (gitignored) takes precedence,
 // CI provides the same values via environment variables from GitHub Secrets.
 // If neither is present, release builds simply come out unsigned.
-val keystoreProperties = java.util.Properties().apply {
+val keystoreProperties = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
@@ -15,7 +18,7 @@ fun signingValue(prop: String, env: String): String? =
     (keystoreProperties.getProperty(prop) ?: System.getenv(env))?.takeIf { it.isNotBlank() }
 
 val releaseStoreFile = signingValue("storeFile", "KEYSTORE_PATH")?.let { path ->
-    if (java.io.File(path).isAbsolute) file(path) else rootProject.file(path)
+    if (File(path).isAbsolute) file(path) else rootProject.file(path)
 }
 val releaseStorePassword = signingValue("storePassword", "KEYSTORE_PASSWORD")
 val releaseKeyAlias = signingValue("keyAlias", "KEY_ALIAS")
