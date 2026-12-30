@@ -21,7 +21,7 @@ import java.util.Locale
 object AppLogger {
     private const val PREFS = "openshooter3_prefs"
     private const val KEY_ENABLED = "logging_enabled"
-    private const val HEADER =
+    private val HEADER =
         "===== OpenShooter3 log | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) | ${Build.MANUFACTURER} ${Build.MODEL} ====="
 
     private val lock = Any()
@@ -107,7 +107,7 @@ object AppLogger {
             val dir = ctx.getExternalFilesDir("OpenShooter3") ?: File(ctx.filesDir, "OpenShooter3")
             dir.mkdirs()
             val file = File(dir, name)
-            w = file.bufferedWriter(Charsets.UTF_8, append = true)
+            w = java.io.FileOutputStream(file, true).bufferedWriter(Charsets.UTF_8)
             label = file.absolutePath
         }
         writer = w
