@@ -123,11 +123,21 @@ class UsbControllerManager(private val context: Context) {
     @Volatile
     private var pendingConfigAck: CompletableDeferred<HidResponse.Ack>? = null
 
-    // Index currently being loaded from the controller, if any. Chunks for any
-    // other index are stale remains of a superseded load and are ignored, so
-    // the UI draft always ends up showing the profile actually requested.
+    // Index currently being loaded from the controller, if any. Loads are
+    // sequential and ACK-gated (one chunk in flight at a time, previous load
+    // job cancelled), so chunks are matched by offset, not by the echoed
+    // profile index — firmware does not reliably echo the requested slot.
     @Volatile
     private var loadRequestedIndex: Int? = null
+    private var loadJob: Job? = null
+    @Volatile
+    private var pendingChunkWaiter: CompletableDeferred<HidResponse.ProfileChunk>? = null
+    @Volatile
+    private var pendingChunkOffset: Int? = null
+    @Volatile
+    private var lastLoadedProfileIndex: Int = 1
+    @Volatile
+    private var hasLoadedProfile: Boolean = false
     @Volatile
     private var saveInProgress: Boolean = false
     @Volatile
@@ -510,24 +520,29 @@ class UsbControllerManager(private val context: Context) {
                 }
             }
             is HidResponse.ProfileChunk -> {
-                val requested = loadRequestedIndex
-                if (requested == null || resp.profileIndex == requested) {
-                    if (resp.offset + resp.data.size <= profileBuffer.size) {
-                        System.arraycopy(resp.data, 0, profileBuffer, resp.offset, resp.data.size)
-                    }
-                    if (resp.isComplete) {
-                        val loadedIndex = requested
-                            ?: resp.profileIndex.takeIf { it in 1..4 }
-                            ?: _state.value.activeProfileIndex
-                        loadRequestedIndex = null
-                        val decoded = activeDriver?.decodeProfile(profileBuffer) ?: ProfileCodec.decode(profileBuffer)
-                        updateState {
-                            copy(
-                                activeProfileIndex = loadedIndex,
-                                profile = decoded,
-                                statusLog = "Loaded ${decoded.profileName} (Profile $loadedIndex)"
-                            )
-                        }
+                if (resp.offset + resp.data.size <= profileBuffer.size) {
+                    System.arraycopy(resp.data, 0, profileBuffer, resp.offset, resp.data.size)
+                }
+                if (pendingChunkOffset == resp.offset) {
+                    pendingChunkOffset = null
+                    val waiter = pendingChunkWaiter
+                    pendingChunkWaiter = null
+                    waiter?.complete(resp)
+                }
+                if (resp.isComplete) {
+                    val loadedIndex = loadRequestedIndex
+                        ?: resp.profileIndex.takeIf { it in 1..4 }
+                        ?: _state.value.activeProfileIndex
+                    loadRequestedIndex = null
+                    lastLoadedProfileIndex = loadedIndex
+                    hasLoadedProfile = true
+                    val decoded = activeDriver?.decodeProfile(profileBuffer) ?: ProfileCodec.decode(profileBuffer)
+                    updateState {
+                        copy(
+                            activeProfileIndex = loadedIndex,
+                            profile = decoded,
+                            statusLog = "Loaded ${decoded.profileName} (Profile $loadedIndex)"
+                        )
                     }
                 }
             }
@@ -570,19 +585,71 @@ class UsbControllerManager(private val context: Context) {
 
     fun loadProfile(profileIndex: Int) {
         val driver = activeDriver ?: return
+        loadJob?.cancel()
         loadRequestedIndex = profileIndex
-        scope.launch {
+        loadJob = scope.launch {
+            val switching = !hasLoadedProfile || _state.value.activeProfileIndex != profileIndex
             profileBuffer.fill(0)
             updateState { copy(activeProfileIndex = profileIndex, statusLog = "Reading Profile $profileIndex...") }
-            driver.buildSwitchProfileCommand(profileIndex)?.let {
-                sendHid(it)
-                delay(40)
+            if (switching) {
+                // The controller needs time to load the newly selected slot
+                // before it can serve read chunks; ACK the switch and settle.
+                driver.buildSwitchProfileCommand(profileIndex)?.let { sendWithAck(it, expectedCmd = 3) }
+                delay(250)
             }
+            var ok = true
             for (cmd in driver.buildReadProfileCommands(profileIndex)) {
-                sendHid(cmd)
-                delay(18)
+                val offset = ((cmd[6].toInt() and 0xFF) shl 8) or (cmd[7].toInt() and 0xFF)
+                if (!sendChunkWithAck(cmd, offset)) {
+                    ok = false
+                    break
+                }
+            }
+            if (!ok && loadRequestedIndex == profileIndex) {
+                // Fail cleanly instead of hanging in "Reading...": clear the
+                // loading state so saving is unblocked, switch the device
+                // back to the last profile that actually loaded (the switch
+                // to the target may have succeeded), and revert the UI there.
+                loadRequestedIndex = null
+                val fallback = lastLoadedProfileIndex
+                saveInProgress = true // suppress ProfileChanged reload during switch-back
+                try {
+                    driver.buildSwitchProfileCommand(fallback)?.let { sendWithAck(it, expectedCmd = 3) }
+                    delay(250)
+                } finally {
+                    saveInProgress = false
+                }
+                if (loadRequestedIndex == null) {
+                    updateState {
+                        copy(
+                            activeProfileIndex = fallback,
+                            statusLog = "Failed to read Profile $profileIndex from controller — still showing Profile $fallback"
+                        )
+                    }
+                }
             }
         }
+    }
+
+    /**
+     * Sends one read-chunk request and waits for the matching chunk reply,
+     * resending like the desktop app's queue (500 ms timeout, 3 attempts).
+     * Blasting read requests back-to-back drops chunks while the controller
+     * is busy (notably right after a profile switch), leaving holes that
+     * never complete.
+     */
+    private suspend fun sendChunkWithAck(report: ByteArray, offset: Int): Boolean {
+        repeat(3) {
+            val waiter = CompletableDeferred<HidResponse.ProfileChunk>()
+            pendingChunkOffset = offset
+            pendingChunkWaiter = waiter
+            val sent = sendHid(report)
+            val chunk = if (sent) withTimeoutOrNull(500) { waiter.await() } else null
+            if (pendingChunkWaiter === waiter) pendingChunkWaiter = null
+            if (pendingChunkOffset == offset) pendingChunkOffset = null
+            if (chunk != null) return true
+        }
+        return false
     }
 
     /**
@@ -879,6 +946,11 @@ class UsbControllerManager(private val context: Context) {
         heartbeatJob?.cancel()
         pendingConfigAck = null
         loadRequestedIndex = null
+        loadJob?.cancel()
+        loadJob = null
+        pendingChunkWaiter = null
+        pendingChunkOffset = null
+        hasLoadedProfile = false
         saveInProgress = false
         deviceInfoWaiter = null
         // Commit the staged profile to EEPROM before closing, mirroring the
