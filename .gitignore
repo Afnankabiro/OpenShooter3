@@ -26,3 +26,4 @@ captures/
 *.code-workspace
 *.jks
 *.keystore
+keystore.properties
