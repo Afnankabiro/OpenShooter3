@@ -595,6 +595,36 @@ private fun DashboardScreen(
         }
 
         PanelCard {
+            val loggingEnabled by vm.loggingEnabled.collectAsState()
+            val logFileLabel by vm.logFileLabel.collectAsState()
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Enable logging", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (loggingEnabled && logFileLabel.isNotBlank()) {
+                                "Saving to: $logFileLabel"
+                            } else {
+                                "When enabled, logs are saved in Downloads/OpenShooter3"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FantechColors.TextMuted
+                        )
+                    }
+                    Switch(
+                        checked = loggingEnabled,
+                        onCheckedChange = { vm.setLoggingEnabled(it) }
+                    )
+                }
+            }
+        }
+
+        PanelCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("On-Board Profiles", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {

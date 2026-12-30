@@ -14,6 +14,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.view.InputDevice
 import io.github.openshooter3.dfu.DfuResponseAssembler
+import io.github.openshooter3.logging.AppLogger
 import io.github.openshooter3.dfu.HidDfuProtocol
 import io.github.openshooter3.dfu.UfwImage
 import io.github.openshooter3.driver.ControllerCapabilities
@@ -142,6 +143,13 @@ class UsbControllerManager(private val context: Context) {
     private var saveInProgress: Boolean = false
     @Volatile
     private var deviceInfoWaiter: CompletableDeferred<HidResponse.DeviceInfo>? = null
+
+    // Host-side slots 1-4 keyed by device ID (desktop model: firmware has a
+    // single working profile, so slots are mirrored on the host and the
+    // selected one is materialized into the device on switch).
+    private val slotStore = ProfileSlotStore(context)
+    @Volatile
+    private var deviceIdForSlots: String = "default"
     @Volatile
     private var dfuResponseWaiter: ((ByteArray) -> Unit)? = null
     private val dfuAssembler = DfuResponseAssembler()
@@ -394,6 +402,10 @@ class UsbControllerManager(private val context: Context) {
 
         val driver = resolution.driver
         activeDriver = driver
+        AppLogger.log(
+            "USB",
+            "connected driver=${driver.id} vidPid=0x%04X:0x%04X name=$safeProdName".format(device.vendorId, device.productId)
+        )
         updateState {
             copy(
                 connectionState = ConnectionState.CONNECTED_CONFIG,
@@ -511,6 +523,8 @@ class UsbControllerManager(private val context: Context) {
                 updateState { copy(firmwareVersion = resp.version) }
             }
             is HidResponse.DeviceInfo -> {
+                if (resp.deviceId.isNotBlank()) deviceIdForSlots = resp.deviceId
+                AppLogger.log("USB", "DeviceInfo current=${resp.currentProfileIndex} deviceId=${resp.deviceId}")
                 deviceInfoWaiter?.complete(resp)
                 // A load already in flight is authoritative; a late DeviceInfo
                 // must not silently re-point the UI at a different profile
@@ -536,6 +550,11 @@ class UsbControllerManager(private val context: Context) {
                     loadRequestedIndex = null
                     lastLoadedProfileIndex = loadedIndex
                     hasLoadedProfile = true
+                    slotStore.save(deviceIdForSlots, loadedIndex, profileBuffer.copyOf())
+                    AppLogger.log(
+                        "Profile",
+                        "read complete echoedProfile=${resp.profileIndex} loadedAs=$loadedIndex deviceId=$deviceIdForSlots"
+                    )
                     val decoded = activeDriver?.decodeProfile(profileBuffer) ?: ProfileCodec.decode(profileBuffer)
                     updateState {
                         copy(
@@ -550,6 +569,7 @@ class UsbControllerManager(private val context: Context) {
                 // Controller-side profile switch (hardware button / other
                 // software): reload so the UI mirrors the now-current profile.
                 val target = resp.profileIndex
+                AppLogger.log("Profile", "ProfileChanged target=$target offset=${resp.offset} len=${resp.length} saveInProgress=$saveInProgress loadRequested=$loadRequestedIndex")
                 if (!saveInProgress && target in 1..4 && loadRequestedIndex != target) {
                     loadProfile(target)
                 }
@@ -588,15 +608,59 @@ class UsbControllerManager(private val context: Context) {
         loadJob?.cancel()
         loadRequestedIndex = profileIndex
         loadJob = scope.launch {
-            val switching = !hasLoadedProfile || _state.value.activeProfileIndex != profileIndex
+            val fromIndex = _state.value.activeProfileIndex
+            val switching = !hasLoadedProfile || fromIndex != profileIndex
+            val devId = deviceIdForSlots
+            AppLogger.log(
+                "Profile",
+                "loadProfile($profileIndex) from=$fromIndex switching=$switching hasLoaded=$hasLoadedProfile deviceId=$devId"
+            )
+            // Stash the outgoing working profile host-side before leaving it,
+            // so each slot keeps its own contents (desktop model).
+            if (hasLoadedProfile && switching) {
+                slotStore.save(devId, fromIndex, driver.encodeProfile(_state.value.profile))
+                AppLogger.log("Profile", "stashed slot $fromIndex host-side")
+            }
             profileBuffer.fill(0)
             updateState { copy(activeProfileIndex = profileIndex, statusLog = "Reading Profile $profileIndex...") }
-            if (switching) {
-                // The controller needs time to load the newly selected slot
-                // before it can serve read chunks; ACK the switch and settle.
-                driver.buildSwitchProfileCommand(profileIndex)?.let { sendWithAck(it, expectedCmd = 3) }
-                delay(250)
+
+            // Known host slot: materialize it into the device instead of
+            // reading — device reads only ever return the working profile.
+            // First load after connect (hasLoadedProfile=false) always reads
+            // the device so the current slot reflects the controller.
+            val hostBytes = if (hasLoadedProfile && switching) slotStore.load(devId, profileIndex) else null
+            if (hostBytes != null) {
+                AppLogger.log("Profile", "materializing host slot $profileIndex into device")
+                saveInProgress = true // suppress ProfileChanged reload during writes
+                val ok = try {
+                    switchDeviceTo(driver, profileIndex)
+                    writeWorkingProfile(driver, driver.decodeProfile(hostBytes), profileIndex)
+                } finally {
+                    saveInProgress = false
+                }
+                if (!ok) {
+                    AppLogger.log("Profile", "materialize slot $profileIndex FAILED")
+                    failLoad(driver, profileIndex)
+                    return@launch
+                }
+                if (loadRequestedIndex != profileIndex) return@launch // superseded by a newer load
+                loadRequestedIndex = null
+                lastLoadedProfileIndex = profileIndex
+                hasLoadedProfile = true
+                val decoded = driver.decodeProfile(hostBytes)
+                updateState {
+                    copy(
+                        activeProfileIndex = profileIndex,
+                        profile = decoded,
+                        statusLog = "Loaded ${decoded.profileName} (Profile $profileIndex)"
+                    )
+                }
+                return@launch
             }
+
+            // Device-read path: first load after connect, same-profile
+            // refresh, or no host slot stored yet for this profile.
+            if (switching) switchDeviceTo(driver, profileIndex)
             var ok = true
             for (cmd in driver.buildReadProfileCommands(profileIndex)) {
                 val offset = ((cmd[6].toInt() and 0xFF) shl 8) or (cmd[7].toInt() and 0xFF)
@@ -605,28 +669,53 @@ class UsbControllerManager(private val context: Context) {
                     break
                 }
             }
-            if (!ok && loadRequestedIndex == profileIndex) {
-                // Fail cleanly instead of hanging in "Reading...": clear the
-                // loading state so saving is unblocked, switch the device
-                // back to the last profile that actually loaded (the switch
-                // to the target may have succeeded), and revert the UI there.
-                loadRequestedIndex = null
-                val fallback = lastLoadedProfileIndex
-                saveInProgress = true // suppress ProfileChanged reload during switch-back
-                try {
-                    driver.buildSwitchProfileCommand(fallback)?.let { sendWithAck(it, expectedCmd = 3) }
-                    delay(250)
-                } finally {
-                    saveInProgress = false
-                }
-                if (loadRequestedIndex == null) {
-                    updateState {
-                        copy(
-                            activeProfileIndex = fallback,
-                            statusLog = "Failed to read Profile $profileIndex from controller — still showing Profile $fallback"
-                        )
-                    }
-                }
+            if (!ok) failLoad(driver, profileIndex)
+        }
+    }
+
+    /** Switches the device's current-profile index, ACK-gated, with settle time. */
+    private suspend fun switchDeviceTo(driver: ControllerDriver, profileIndex: Int): Boolean {
+        val cmd = driver.buildSwitchProfileCommand(profileIndex) ?: return false
+        val acked = sendWithAck(cmd, expectedCmd = 3)
+        AppLogger.log("Profile", "switch to $profileIndex acked=$acked")
+        delay(250)
+        return acked
+    }
+
+    /** Writes a full profile to the device working set and commits it (exit-with-save). */
+    private suspend fun writeWorkingProfile(driver: ControllerDriver, profile: ControllerProfile, headerIndex: Int): Boolean {
+        for (pkt in driver.buildWriteProfileCommands(profile, headerIndex)) {
+            if (!sendWithAck(pkt, expectedCmd = 3)) return false
+        }
+        val exitCmd = driver.buildExitConfigCommand(save = true)
+        if (exitCmd != null && !sendWithAck(exitCmd, expectedCmd = 2)) return false
+        delay(250)
+        driver.buildEnterConfigCommand()?.let { sendHid(it) }
+        return true
+    }
+
+    /**
+     * Fails a load cleanly instead of hanging in "Reading...": clears the
+     * loading state so saving is unblocked, switches the device back to the
+     * last profile that actually loaded, and reverts the UI there.
+     */
+    private suspend fun failLoad(driver: ControllerDriver, target: Int) {
+        if (loadRequestedIndex != target) return
+        loadRequestedIndex = null
+        val fallback = lastLoadedProfileIndex
+        AppLogger.log("Profile", "load of profile $target FAILED; switching device back to $fallback")
+        saveInProgress = true // suppress ProfileChanged reload during switch-back
+        try {
+            switchDeviceTo(driver, fallback)
+        } finally {
+            saveInProgress = false
+        }
+        if (loadRequestedIndex == null) {
+            updateState {
+                copy(
+                    activeProfileIndex = fallback,
+                    statusLog = "Failed to read Profile $target from controller — still showing Profile $fallback"
+                )
             }
         }
     }
@@ -648,6 +737,7 @@ class UsbControllerManager(private val context: Context) {
             if (pendingChunkWaiter === waiter) pendingChunkWaiter = null
             if (pendingChunkOffset == offset) pendingChunkOffset = null
             if (chunk != null) return true
+            AppLogger.log("USB", "read chunk offset=$offset attempt=${it + 1} no reply (sent=$sent)")
         }
         return false
     }
@@ -686,6 +776,7 @@ class UsbControllerManager(private val context: Context) {
                 }
                 saveInProgress = true
                 val idx = _state.value.activeProfileIndex
+                AppLogger.log("Profile", "saveProfile($idx) name=${profile.profileName}")
                 updateState { copy(statusLog = "Writing Profile $idx...") }
                 // Chunks must be ACK-gated: blasting all 21 back-to-back drops
                 // writes while the controller is busy, leaving only the RAM
@@ -707,6 +798,8 @@ class UsbControllerManager(private val context: Context) {
                     // Let the EEPROM commit settle before re-entering config mode.
                     delay(250)
                     driver.buildEnterConfigCommand()?.let { sendHid(it) }
+                    slotStore.save(deviceIdForSlots, idx, driver.encodeProfile(profile))
+                    AppLogger.log("Profile", "saveProfile($idx) committed + stored host-side deviceId=$deviceIdForSlots")
                     updateState {
                         copy(
                             profile = profile,
@@ -714,6 +807,7 @@ class UsbControllerManager(private val context: Context) {
                         )
                     }
                 } else {
+                    AppLogger.log("Profile", "saveProfile($idx) FAILED: no ACK from controller")
                     updateState {
                         copy(
                             statusLog = "Save failed: controller did not acknowledge Profile $idx. " +
@@ -941,6 +1035,7 @@ class UsbControllerManager(private val context: Context) {
     }
 
     fun disconnect() {
+        AppLogger.log("USB", "disconnect (state=${_state.value.connectionState} loaded=${lastLoadedProfileIndex})")
         configReaderJob?.cancel()
         gamepadReaderJob?.cancel()
         heartbeatJob?.cancel()

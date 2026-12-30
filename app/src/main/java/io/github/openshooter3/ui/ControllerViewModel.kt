@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.lifecycle.AndroidViewModel
 import io.github.openshooter3.dfu.UfwImage
+import io.github.openshooter3.logging.AppLogger
 import io.github.openshooter3.protocol.ControllerProfile
 import io.github.openshooter3.protocol.GamepadButton
 import io.github.openshooter3.protocol.GamepadInputState
@@ -35,6 +36,12 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
     private val _ufwStatus = MutableStateFlow("No .ufw file selected")
     val ufwStatus: StateFlow<String> = _ufwStatus.asStateFlow()
 
+    private val _loggingEnabled = MutableStateFlow(AppLogger.isEnabled)
+    val loggingEnabled: StateFlow<Boolean> = _loggingEnabled.asStateFlow()
+
+    private val _logFileLabel = MutableStateFlow(AppLogger.fileLabel)
+    val logFileLabel: StateFlow<String> = _logFileLabel.asStateFlow()
+
     private val _androidEventDebug = MutableStateFlow("")
     val androidEventDebug: StateFlow<String> = _androidEventDebug.asStateFlow()
 
@@ -43,7 +50,17 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
     var isTesterTabActive: Boolean = false
 
     init {
+        AppLogger.init(application)
+        _loggingEnabled.value = AppLogger.isEnabled
+        _logFileLabel.value = AppLogger.fileLabel
         usbManager.register()
+    }
+
+    fun setLoggingEnabled(enabled: Boolean) {
+        AppLogger.setEnabled(getApplication(), enabled)
+        _loggingEnabled.value = AppLogger.isEnabled
+        _logFileLabel.value = AppLogger.fileLabel
+        AppLogger.log("Settings", "loggingEnabled=$enabled file=${AppLogger.fileLabel.ifBlank { "(none)" }}")
     }
 
     fun syncDraftFromController() {
