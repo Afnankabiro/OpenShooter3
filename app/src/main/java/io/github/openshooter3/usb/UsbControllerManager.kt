@@ -28,6 +28,7 @@ import io.github.openshooter3.protocol.HidCommands
 import io.github.openshooter3.protocol.HidConstants
 import io.github.openshooter3.protocol.HidResponse
 import io.github.openshooter3.protocol.ProfileCodec
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,7 +39,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -114,6 +117,21 @@ class UsbControllerManager(private val context: Context) {
     private var testModeActive: Boolean = false
 
     private val profileBuffer = ByteArray(HidConstants.PROFILE_LENGTH)
+
+    // Serializes profile writes so chunk ACKs can't be stolen by a concurrent save.
+    private val profileWriteMutex = Mutex()
+    @Volatile
+    private var pendingConfigAck: CompletableDeferred<HidResponse.Ack>? = null
+
+    // Index currently being loaded from the controller, if any. Chunks for any
+    // other index are stale remains of a superseded load and are ignored, so
+    // the UI draft always ends up showing the profile actually requested.
+    @Volatile
+    private var loadRequestedIndex: Int? = null
+    @Volatile
+    private var saveInProgress: Boolean = false
+    @Volatile
+    private var deviceInfoWaiter: CompletableDeferred<HidResponse.DeviceInfo>? = null
     @Volatile
     private var dfuResponseWaiter: ((ByteArray) -> Unit)? = null
     private val dfuAssembler = DfuResponseAssembler()
@@ -382,8 +400,18 @@ class UsbControllerManager(private val context: Context) {
         scope.launch {
             driver.buildEnterConfigCommand()?.let { sendHid(it); delay(60) }
             driver.buildReadFirmwareCommand()?.let { sendHid(it); delay(60) }
-            driver.buildReadDeviceInfoCommand(1)?.let { sendHid(it); delay(60) }
-            loadProfile(_state.value.activeProfileIndex)
+            // Load the profile the controller itself reports as current, not
+            // whatever index a previous session left in state.
+            driver.buildReadDeviceInfoCommand(1)?.let { cmd ->
+                val waiter = CompletableDeferred<HidResponse.DeviceInfo>()
+                deviceInfoWaiter = waiter
+                sendHid(cmd)
+                withTimeoutOrNull(1000) { waiter.await() }
+                if (deviceInfoWaiter === waiter) deviceInfoWaiter = null
+            }
+            if (_state.value.connectionState == ConnectionState.CONNECTED_CONFIG) {
+                loadProfile(_state.value.activeProfileIndex)
+            }
         }
     }
 
@@ -473,24 +501,49 @@ class UsbControllerManager(private val context: Context) {
                 updateState { copy(firmwareVersion = resp.version) }
             }
             is HidResponse.DeviceInfo -> {
-                updateState { copy(activeProfileIndex = resp.currentProfileIndex) }
+                deviceInfoWaiter?.complete(resp)
+                // A load already in flight is authoritative; a late DeviceInfo
+                // must not silently re-point the UI at a different profile
+                // than the one being loaded into the draft.
+                if (loadRequestedIndex == null) {
+                    updateState { copy(activeProfileIndex = resp.currentProfileIndex) }
+                }
             }
             is HidResponse.ProfileChunk -> {
-                if (resp.offset + resp.data.size <= profileBuffer.size) {
-                    System.arraycopy(resp.data, 0, profileBuffer, resp.offset, resp.data.size)
-                }
-                if (resp.isComplete) {
-                    val decoded = activeDriver?.decodeProfile(profileBuffer) ?: ProfileCodec.decode(profileBuffer)
-                    updateState {
-                        copy(
-                            profile = decoded,
-                            statusLog = "Loaded ${decoded.profileName} (Profile $activeProfileIndex)"
-                        )
+                val requested = loadRequestedIndex
+                if (requested == null || resp.profileIndex == requested) {
+                    if (resp.offset + resp.data.size <= profileBuffer.size) {
+                        System.arraycopy(resp.data, 0, profileBuffer, resp.offset, resp.data.size)
                     }
+                    if (resp.isComplete) {
+                        val loadedIndex = requested
+                            ?: resp.profileIndex.takeIf { it in 1..4 }
+                            ?: _state.value.activeProfileIndex
+                        loadRequestedIndex = null
+                        val decoded = activeDriver?.decodeProfile(profileBuffer) ?: ProfileCodec.decode(profileBuffer)
+                        updateState {
+                            copy(
+                                activeProfileIndex = loadedIndex,
+                                profile = decoded,
+                                statusLog = "Loaded ${decoded.profileName} (Profile $loadedIndex)"
+                            )
+                        }
+                    }
+                }
+            }
+            is HidResponse.ProfileChanged -> {
+                // Controller-side profile switch (hardware button / other
+                // software): reload so the UI mirrors the now-current profile.
+                val target = resp.profileIndex
+                if (!saveInProgress && target in 1..4 && loadRequestedIndex != target) {
+                    loadProfile(target)
                 }
             }
             is HidResponse.CalibrationStatus -> {
                 updateState { copy(calibrationStatus = resp) }
+            }
+            is HidResponse.Ack -> {
+                pendingConfigAck?.complete(resp)
             }
             else -> Unit
         }
@@ -517,7 +570,9 @@ class UsbControllerManager(private val context: Context) {
 
     fun loadProfile(profileIndex: Int) {
         val driver = activeDriver ?: return
+        loadRequestedIndex = profileIndex
         scope.launch {
+            profileBuffer.fill(0)
             updateState { copy(activeProfileIndex = profileIndex, statusLog = "Reading Profile $profileIndex...") }
             driver.buildSwitchProfileCommand(profileIndex)?.let {
                 sendHid(it)
@@ -530,21 +585,79 @@ class UsbControllerManager(private val context: Context) {
         }
     }
 
+    /**
+     * Sends one report and waits for the controller's ACK, resending like the
+     * desktop app's writeWithAck queue (500 ms timeout, 3 attempts). The
+     * expected command is the outgoing sub-command (3=write, 2=exit); the
+     * firmware may instead reply with the generic ACK (6).
+     */
+    private suspend fun sendWithAck(report: ByteArray, expectedCmd: Int): Boolean {
+        repeat(3) {
+            val waiter = CompletableDeferred<HidResponse.Ack>()
+            pendingConfigAck = waiter
+            val sent = sendHid(report)
+            val ack = if (sent) withTimeoutOrNull(500) { waiter.await() } else null
+            pendingConfigAck = null
+            if (ack != null && (ack.command == expectedCmd || ack.command == 6)) return true
+        }
+        return false
+    }
+
     fun saveProfile(profile: ControllerProfile, statusMessage: String? = null) {
         val driver = activeDriver ?: return
         scope.launch {
-            val idx = _state.value.activeProfileIndex
-            updateState { copy(profile = profile, statusLog = "Writing Profile $idx...") }
-            for (pkt in driver.buildWriteProfileCommands(profile, idx)) {
-                sendHid(pkt)
-                delay(18)
+            if (!profileWriteMutex.tryLock()) {
+                updateState { copy(statusLog = "Save already in progress...") }
+                return@launch
             }
-            driver.buildExitConfigCommand(save = true)?.let {
-                sendHid(it)
-                delay(40)
+            try {
+                // Draft still holds the previous profile while a load is in
+                // flight — saving now would write it into the wrong slot.
+                if (loadRequestedIndex != null) {
+                    updateState { copy(statusLog = "Profile is still loading from the controller — wait for it to finish before saving") }
+                    return@launch
+                }
+                saveInProgress = true
+                val idx = _state.value.activeProfileIndex
+                updateState { copy(statusLog = "Writing Profile $idx...") }
+                // Chunks must be ACK-gated: blasting all 21 back-to-back drops
+                // writes while the controller is busy, leaving only the RAM
+                // shadow updated — which is lost on disconnect/power loss.
+                var ok = true
+                for (pkt in driver.buildWriteProfileCommands(profile, idx)) {
+                    if (!sendWithAck(pkt, expectedCmd = 3)) {
+                        ok = false
+                        break
+                    }
+                }
+                // Only commit (exit with save=true) once every chunk landed;
+                // a partial profile must never be committed to EEPROM.
+                if (ok) {
+                    val exitCmd = driver.buildExitConfigCommand(save = true)
+                    if (exitCmd != null && !sendWithAck(exitCmd, expectedCmd = 2)) ok = false
+                }
+                if (ok) {
+                    // Let the EEPROM commit settle before re-entering config mode.
+                    delay(250)
+                    driver.buildEnterConfigCommand()?.let { sendHid(it) }
+                    updateState {
+                        copy(
+                            profile = profile,
+                            statusLog = statusMessage ?: "Saved Profile $idx to controller"
+                        )
+                    }
+                } else {
+                    updateState {
+                        copy(
+                            statusLog = "Save failed: controller did not acknowledge Profile $idx. " +
+                                "Profile was NOT committed — reconnect and try again."
+                        )
+                    }
+                }
+            } finally {
+                saveInProgress = false
+                profileWriteMutex.unlock()
             }
-            driver.buildEnterConfigCommand()?.let { sendHid(it) }
-            updateState { copy(statusLog = statusMessage ?: "Saved Profile $idx to controller") }
         }
     }
 
@@ -764,6 +877,19 @@ class UsbControllerManager(private val context: Context) {
         configReaderJob?.cancel()
         gamepadReaderJob?.cancel()
         heartbeatJob?.cancel()
+        pendingConfigAck = null
+        loadRequestedIndex = null
+        saveInProgress = false
+        deviceInfoWaiter = null
+        // Commit the staged profile to EEPROM before closing, mirroring the
+        // desktop app's exit-with-save on quit. Best-effort: on a physical
+        // detach the device may already be gone, in which case this fails
+        // silently and the previously saved profile remains intact.
+        if (connection != null && _state.value.connectionState == ConnectionState.CONNECTED_CONFIG) {
+            runCatching {
+                activeDriver?.buildExitConfigCommand(save = true)?.let { sendHid(it) }
+            }
+        }
         claimedInterfaces.forEach { runCatching { connection?.releaseInterface(it) } }
         claimedInterfaces.clear()
         runCatching { connection?.close() }
